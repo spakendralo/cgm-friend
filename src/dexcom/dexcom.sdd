@@ -1,0 +1,73 @@
+Spec: Dexcom Share Client
+
+Purpose:
+  Log in to Dexcom Share with the publisher account and fetch the latest glucose reading.
+
+References:
+  ../glucose/glucose.sdd
+  /docs/similar-projects.md
+
+Owns:
+  @DexcomShareClient
+  @DexcomRegion
+  @DexcomError
+
+Must:
+  Login uses the publisher account: the person wearing the sensor, with sharing on and at least one follower.
+  The region is configurable as `US`, `OUS` (outside US) or `JP`, each with its own server.
+  The latest reading is fetched about every 5 minutes, timed from the last reading's timestamp, not a fixed timer.
+  An expired session is detected and the client logs in again without user action.
+  Network failures are retried with increasing delays, up to a maximum of 5 minutes between attempts.
+  Every failure is reported as a @DexcomError with a short, human-readable reason.
+  All requests use HTTPS with certificate validation.
+
+Must not:
+  Retry a rejected login in a tight loop, which could get the account locked.
+  Log passwords or session IDs to the serial port.
+
+Depends on:
+  @GlucoseReading
+  @Settings
+
+Exposes:
+  @DexcomShareClient.begin
+  @DexcomShareClient.poll
+  @DexcomShareClient.latest
+
+Raises:
+  @DexcomError
+
+Handles:
+  wrong username or password
+  account with no follower, which Dexcom reports as a wrong password
+  expired session
+  no readings in the last 24 hours
+  network or TLS failure
+  unexpected response format after an API change
+
+Tasks:
+  [ ] #1 Confirm current endpoints, application ID and response format against pydexcom.
+  [ ] #2 Implement login and fetch of the latest reading.
+  [ ] #3 Implement re-login and retry with increasing delays.
+
+Done when:
+  All scenarios have been checked against a real account.
+
+Scenario: wrong credentials
+  Given the stored password is wrong
+  When the client tries to log in
+  Then @DexcomError reports a login failure that mentions password, region and follower
+  And the client waits before trying again
+
+Scenario: expired session
+  Given the client is logged in
+  And the session has expired
+  When the client fetches the latest reading
+  Then the client logs in again
+  And the fetch succeeds without user action
+
+Scenario: no network
+  Given Wi-Fi is down
+  When a fetch is due
+  Then the fetch fails with a @DexcomError
+  And the next attempt waits longer than the previous one

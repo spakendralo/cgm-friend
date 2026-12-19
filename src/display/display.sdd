@@ -1,0 +1,49 @@
+Spec: Glucose Display
+
+Purpose:
+  Draw the glucose screen and status messages on the AMOLED display, and handle touch.
+
+References:
+  ../glucose/glucose.sdd
+
+Owns:
+  @GlucoseScreen
+
+Must:
+  The glucose value is large enough to read from across a room.
+  The trend is shown as an arrow next to the value.
+  The age of the reading is shown, for example `3 min ago`.
+  The value is coloured by range: low, in range or high, using thresholds from @Settings.
+  Values are shown in the unit chosen in @Settings: mg/dL or mmol/L.
+  A reading older than 15 minutes replaces the value with a clear "no recent data" state.
+  The current connection state is shown: Wi-Fi, login or Dexcom error, with its reason.
+  Touching the screen changes brightness or wakes the display.
+
+Must not:
+  Fetch data or manage connections itself.
+
+Depends on:
+  @GlucoseReading
+  @Settings
+  @Arduino_CO5300
+
+Exposes:
+  @GlucoseScreen.showReading
+  @GlucoseScreen.showStatus
+
+Tasks:
+  [ ] #1 Lay out the main glucose screen.
+  [ ] #2 Add the stale-data state.
+  [ ] #3 Add touch handling for brightness.
+  [?] #4 Which touch library should drive the CST820?
+
+Scenario: stale reading
+  Given the last reading is 16 minutes old
+  When the screen updates
+  Then the glucose value is not shown as current
+  And the screen says there is no recent data and how old the last reading is
+
+Scenario: low value
+  Given the low threshold is 70 mg/dL
+  When a reading of 62 mg/dL is shown
+  Then the value is drawn in the low colour

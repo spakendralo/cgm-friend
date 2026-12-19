@@ -1,0 +1,106 @@
+# Domain Definition: Glucose Viewing
+
+## Purpose
+
+A person wearing a continuous glucose monitor (CGM) has a new glucose value every few minutes. Glucose Viewing covers
+showing that value to the wearer, or to people around them, at a glance and without opening a phone app.
+
+The central risk is a display that looks right but is wrong: an old or missing value that appears current.
+
+## Basis of This Draft
+
+The owner stated the purpose: show the live glucose level from Dexcom Share on the ESP32 device. Most other content was
+proposed by Claude in the first requirements draft and has not been confirmed by the owner. Those items carry
+`ASSUMPTION` in their source.
+
+## Scope
+
+In scope:
+
+- Obtaining the latest reading from the CGM vendor's service.
+- Presenting its value, direction and age.
+- Making missing, old or failed data recognizable.
+
+Out of scope:
+
+- Treatment advice, insulin dosing and diagnosis.
+- Replacing the alarms of the CGM vendor's own app or receiver.
+- Measuring glucose or communicating with the sensor itself.
+
+## Actors
+
+- **Wearer:** the person wearing the sensor. Their account publishes the readings.
+- **Viewer:** anyone reading the display. This may be the wearer.
+- **Owner:** the person who sets up and maintains the device.
+
+Whether the wearer, viewer and owner are the same person is `TBD`.
+
+## Terminology
+
+- **CGM:** continuous glucose monitor, a worn sensor that reports glucose regularly.
+- **Reading:** one glucose value with its trend and the time it was measured.
+- **Trend:** the direction and speed of change, normally shown as an arrow.
+- **Age:** the time since the reading was measured, not since it was downloaded.
+- **Stale reading:** a reading too old to be presented as the current value.
+- **Range:** low, in range or high, divided by a low and a high threshold.
+- **mg/dL and mmol/L:** the two glucose units. 18 mg/dL is about 1 mmol/L.
+- **Dexcom Share:** Dexcom's cloud service that passes the wearer's readings to followers.
+- **Publisher account:** the wearer's Dexcom account, as opposed to a follower's account.
+
+## Business Objectives
+
+- **BO-1:** A viewer can see the wearer's current glucose level on a dedicated device.
+    - **Source:** user instruction, 2026-12-18
+- **BO-2:** A viewer is never misled about whether the displayed value is current.
+    - **Source:** ASSUMPTION: follows from using the display for health information
+
+## Domain Requirements
+
+- **BR-1 - MUST:** The latest available reading is shown with its trend and age.
+    - **Source:** BO-1; ASSUMPTION: trend and age are needed to interpret the value
+    - **Verified by:** `AC-1`
+- **BR-2 - MUST:** A stale reading is never presented as the current value.
+    - **Source:** BO-2
+    - **Verified by:** `AC-2`
+- **BR-3 - MUST:** When no current reading is available, the viewer can see that and the reason, when known.
+    - **Source:** BO-2
+    - **Verified by:** `AC-3`
+- **BR-4 - MUST:** Values can be shown in mg/dL or mmol/L, with the unit always visible.
+    - **Source:** ASSUMPTION: the two units differ by a factor of 18, so an unlabelled value can be misread
+    - **Verified by:** `AC-4`
+
+## Safety and Privacy
+
+- **CON-1 - MUST:** The display is presented as a convenience, not as a medical device, an alarm or a basis for
+  treatment decisions.
+    - **Source:** ASSUMPTION: readings arrive through an unofficial interface with no availability guarantee
+    - **Verified by:** `AC-5`
+- **CON-2 - MUST:** Glucose data and account credentials are sent only to the service that supplies the readings.
+    - **Source:** ASSUMPTION: glucose data is sensitive health information
+    - **Verified by:** `AC-6`
+
+## Solutions
+
+- `glucose-viewing/dexcom-friend`: a desk or bedside display that shows readings from Dexcom Share.
+
+## External Systems
+
+- **Dexcom Share:** supplies the readings. The interface used by community projects is unofficial and can change without
+  notice.
+- **Dexcom's official developer API:** delayed by up to an hour, so it does not satisfy `BO-1`.
+
+Background and links: `docs/similar-projects.md`.
+
+## Acceptance Criteria
+
+- **AC-1:** With a current reading available, a viewer can state the value, its direction and its age from the display.
+- **AC-2:** When readings stop arriving, the last value stops being presented as current once it is stale.
+- **AC-3:** With the network disconnected or login rejected, the display says there is no current data and why.
+- **AC-4:** The same reading can be shown in either unit, and the unit is visible each time.
+- **AC-5:** The notice required by `CON-1` is visible to the owner during first-time setup.
+- **AC-6:** A review of the solution's outgoing connections finds no other recipient of glucose data or credentials.
+
+## Open Issues
+
+- Who will view the display: the wearer, a family member or both? This affects text size, privacy and placement.
+- Are the stated non-goals right, in particular leaving alarms to Dexcom's own app?

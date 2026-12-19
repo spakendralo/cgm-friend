@@ -1,0 +1,32 @@
+Spec: Device Settings
+
+Purpose:
+  Store the device settings on the device and let the user change them without re-flashing.
+
+Owns:
+  @Settings
+
+Must:
+  Settings include: Wi-Fi network and password, Dexcom username and password, Dexcom region, unit,
+    low and high thresholds, and brightness.
+  Settings are stored in the ESP32's non-volatile storage and survive reboots and firmware updates.
+  Settings can be changed on the device without a computer or re-flashing.
+  A device with no stored settings starts the setup flow automatically.
+  There is a way to clear all settings and start setup again.
+
+Must not:
+  Show stored passwords back in clear text.
+
+Exposes:
+  @Settings.load
+  @Settings.save
+  @Settings.reset
+
+Tasks:
+  [?] #1 Which setup flow: a Wi-Fi hotspot with a setup web page, a serial console, or another way?
+  [ ] #2 Store and load settings.
+
+Example:
+  default unit: `mg/dL`
+  default low threshold: `70`
+  default high threshold: `180`

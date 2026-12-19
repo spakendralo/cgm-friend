@@ -1,0 +1,24 @@
+Spec: Wi-Fi Connection
+
+Purpose:
+  Keep the device connected to the configured Wi-Fi network.
+
+Owns:
+  @WifiConnection
+
+Must:
+  The device connects to the Wi-Fi network from @Settings at startup.
+  A dropped connection is retried automatically, with no reboot or user action needed.
+  The current connection state is available to the rest of the firmware.
+
+Depends on:
+  @Settings
+
+Exposes:
+  @WifiConnection.begin
+  @WifiConnection.isConnected
+
+Scenario: router restarts
+  Given the device is connected
+  When the Wi-Fi network disappears for 2 minutes and comes back
+  Then the device reconnects without a reboot

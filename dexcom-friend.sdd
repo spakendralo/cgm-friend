@@ -1,0 +1,51 @@
+Spec: dexcom-friend
+
+Platform: C++/Arduino/ESP32-S3/PlatformIO
+
+Purpose:
+  A desk or bedside display that shows a person's live Dexcom CGM glucose reading.
+  It runs on the Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 and gets readings from Dexcom Share over Wi-Fi.
+  It is a hobby convenience display, not a medical device or alarm.
+
+Structure:
+  ./platformio.ini: Build, board, memory and library configuration
+  ./src: Firmware source
+  ./docs: Background research on similar projects and the Dexcom Share API
+  ./dsd: Domain Definition and Solution Design, including design decisions
+  ./include: PlatformIO default header directory
+  ./lib: PlatformIO default private library directory
+  ./test: PlatformIO default test directory
+
+Owns:
+  ./platformio.ini
+  ./docs/similar-projects.md
+
+References:
+  ./dsd/glucose-viewing.md
+  ./dsd/glucose-viewing/dexcom-friend.md
+
+Must:
+  Every external library is listed in `lib_deps` in ./platformio.ini with a pinned version.
+  The firmware builds with `pio run` for environment `esp32-s3-devkitc-1`.
+  The device shows only data it can stand behind: a reading that is stale or unknown is never presented as current.
+  The device keeps running unattended for days without a manual reboot.
+  A hang or crash leads to an automatic restart through the watchdog.
+  Large buffers, such as frame buffers or images, are allocated in PSRAM.
+  User-visible text states that the device is not for treatment decisions, at least on first-time setup.
+
+Must not:
+  Store Wi-Fi or Dexcom credentials in source code, build flags or version control.
+  Send credentials or glucose data anywhere other than the configured Dexcom Share region.
+
+Forbids:
+  @Arduino_SH8601
+  @Arduino_FT3168
+  The standard `espressif32` PlatformIO platform
+
+Tasks:
+  [?] #1 Which Dexcom system (G6, G7, ONE+) and which account login type (username, email or phone) must be supported?
+  [?] #2 Which Dexcom Share region does the owner use?
+  [?] #3 List known weaknesses of the existing projects in ./docs/similar-projects.md that this project must avoid.
+
+Done when:
+  All module scenarios under ./src have been checked on the board.

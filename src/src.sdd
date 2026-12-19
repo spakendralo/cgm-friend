@@ -1,0 +1,27 @@
+Spec: Firmware Source
+
+Purpose:
+  Firmware for dexcom-friend: start the hardware, connect, fetch glucose readings and show them.
+
+Structure:
+  ./main.cpp: Startup and the main loop that wires the modules together
+  ./glucose: Glucose reading model shared by the modules
+  ./dexcom: Dexcom Share client
+  ./display: Screen rendering and touch handling
+  ./settings: Stored device settings and the setup flow
+  ./wifi: Wi-Fi connection management
+
+Owns:
+  ./main.cpp
+
+Must:
+  Startup order is: display, settings, Wi-Fi, Dexcom Share.
+  The display can show a status message before any network connection exists.
+  No module blocks the main loop for more than about 1 second, so the screen and touch stay responsive.
+  Pins are defined as constants in the firmware and not taken from the board variant.
+
+Must not:
+  Let the display module call Dexcom Share or Wi-Fi code directly.
+
+Done when:
+  The firmware boots to a status screen with no settings stored.
