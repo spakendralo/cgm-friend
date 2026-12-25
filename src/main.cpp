@@ -6,6 +6,7 @@
 #include <string>
 
 #include "settings/settings.h"
+#include "dexcom/dexcom.h"
 #include "wifi/wifi.h"
 
 // Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 (CO5300 display, QSPI)
@@ -49,6 +50,9 @@ Arduino_CO5300 *gfx = new Arduino_CO5300(
 bool displayReady = false;
 bool settingsOk = false;
 WifiConnection wifi;
+DexcomShareClient dexcomClient;
+Settings dexcomSettings;  // kept until the clock is set and the client starts
+bool dexcomStarted = false;
 int16_t statusY = 0;  // top of the live status lines on the settings-loaded screen
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
@@ -189,7 +193,57 @@ std::string clockStatusText() {
   return text;
 }
 
-// Redraws the Wi-Fi and clock lines, and logs Wi-Fi changes to serial.
+const char *trendName(GlucoseTrend trend) {
+  switch (trend) {
+    case GlucoseTrend::None: return "no trend";
+    case GlucoseTrend::DoubleUp: return "rising fast";
+    case GlucoseTrend::SingleUp: return "rising";
+    case GlucoseTrend::FortyFiveUp: return "rising slowly";
+    case GlucoseTrend::Flat: return "steady";
+    case GlucoseTrend::FortyFiveDown: return "falling slowly";
+    case GlucoseTrend::SingleDown: return "falling";
+    case GlucoseTrend::DoubleDown: return "falling fast";
+    case GlucoseTrend::NotComputable: return "trend unknown";
+    case GlucoseTrend::RateOutOfRange: return "rate out of range";
+  }
+  return "";
+}
+
+// Temporary Dexcom line until the display module draws the glucose screen.
+std::string dexcomStatusText() {
+  const DexcomStatus &status = dexcomClient.latest();
+  if (status.loginStopped) {
+    return "Dexcom: " + status.error.reason + ". Fix the settings file and restart.";
+  }
+  std::string text = "Dexcom: ";
+  if (status.hasReading) {
+    text += std::to_string(status.reading.mgdl) + " mg/dL, " + trendName(status.reading.trend);
+    if (wifi.isTimeSet()) {
+      const int64_t ageMs = static_cast<int64_t>(time(nullptr)) * 1000 - status.reading.timestampMs;
+      text += ", " + std::to_string(ageMs / 60000) + " min ago";
+    }
+    if (status.error.kind != DexcomError::Kind::None) {
+      text += " (" + status.error.reason + ")";
+    } else if (status.noNewerReading) {
+      text += " (no newer reading yet)";
+    }
+    return text;
+  }
+  if (status.error.kind != DexcomError::Kind::None) {
+    return text + status.error.reason;
+  }
+  return text + (wifi.isTimeSet() ? "logging in..." : "waiting for the clock");
+}
+
+uint16_t dexcomStatusColor() {
+  const DexcomStatus &status = dexcomClient.latest();
+  if (status.loginStopped) {
+    return RGB565_RED;
+  }
+  return status.hasReading && status.error.kind == DexcomError::Kind::None ? RGB565_GREEN : RGB565_YELLOW;
+}
+
+// Redraws the Wi-Fi, clock and Dexcom lines, and logs Wi-Fi changes to serial.
 void updateStatus() {
   static std::string lastWifi;
   const std::string wifiText = wifiStatusText();
@@ -200,9 +254,10 @@ void updateStatus() {
   if (!displayReady) {
     return;
   }
-  gfx->fillRect(0, statusY, LCD_WIDTH, 80, RGB565_BLACK);
-  const int16_t y = drawWrapped(wifiText, statusY, 2, wifi.isConnected() ? RGB565_GREEN : RGB565_YELLOW);
-  drawWrapped(clockStatusText(), y + 4, 2, wifi.isTimeSet() ? RGB565_GREEN : RGB565_YELLOW);
+  gfx->fillRect(0, statusY, LCD_WIDTH, LCD_HEIGHT - statusY, RGB565_BLACK);
+  int16_t y = drawWrapped(wifiText, statusY, 2, wifi.isConnected() ? RGB565_GREEN : RGB565_YELLOW);
+  y = drawWrapped(clockStatusText(), y + 4, 2, wifi.isTimeSet() ? RGB565_GREEN : RGB565_YELLOW);
+  drawWrapped(dexcomStatusText(), y + 4, 2, dexcomStatusColor());
 }
 
 // Serial output never includes setting values, only status and problem key names.
@@ -264,6 +319,7 @@ void setup() {
   settingsOk = result.status == SettingsStatus::Ok;
   if (settingsOk) {
     wifi.begin(result.settings);
+    dexcomSettings = result.settings;
   }
 }
 
@@ -271,6 +327,13 @@ void loop() {
   static uint32_t lastStatusMs = 0;
   if (settingsOk) {
     wifi.poll();
+    // Certificate checks need the date, so the client starts after the first NTP sync of this startup.
+    if (!dexcomStarted && wifi.isTimeSet()) {
+      dexcomStarted = true;
+      dexcomClient.begin(dexcomSettings);
+      dexcomSettings = Settings();
+    }
+    dexcomClient.poll();
     const uint32_t now = millis();
     if (now - lastStatusMs >= STATUS_INTERVAL_MS) {
       lastStatusMs = now;

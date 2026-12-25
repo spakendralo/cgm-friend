@@ -10,6 +10,7 @@ References:
 Owns:
   ./dexcom.h
   ./dexcom.cpp
+  /test/test_dexcom/test_dexcom.cpp
   @DexcomShareClient
   @DexcomRegion
   @DexcomError
@@ -22,15 +23,21 @@ Must:
   An expired session is detected and the client logs in again without user action.
   Network failures are retried with increasing delays, up to a maximum of 5 minutes between attempts.
   Every failure is reported as a @DexcomError with a short, human-readable reason.
-  All requests use HTTPS with certificate validation.
+  All requests use HTTPS with certificate validation against the pinned Google Trust Services roots R1 to R4.
+  No request is sent until the clock has been set, because certificate validation needs the date.
+  A rejected login, including a locked account, stops all further logins until restart, and its error stays
+    available for the screen.
+  Network requests run outside the main loop, so a slow server never blocks the screen or touch.
+  Parsing of Dexcom responses, error classification and retry timing build and run on the host, without network code.
 
 Must not:
-  Retry a rejected login in a tight loop, which could get the account locked.
   Log passwords or session IDs to the serial port.
 
 Depends on:
   @GlucoseReading
   @Settings
+  @ArduinoJson
+  @NetworkClientSecure
 
 Exposes:
   @DexcomShareClient.begin
@@ -49,18 +56,21 @@ Handles:
   unexpected response format after an API change
 
 Tasks:
-  [ ] #1 Confirm current endpoints, application ID and response format against pydexcom.
-  [ ] #2 Implement login and fetch of the latest reading.
+  [x] #1 Confirm current endpoints, application ID and response format against pydexcom.
+  [x] #2 Implement login and fetch of the latest reading.
   [ ] #3 Implement re-login and retry with increasing delays.
+  [ ] #4 Check the expired session scenario on the board, once a real session has expired.
 
 Done when:
   All scenarios have been checked against a real account.
+  Response parsing, error classification and retry timing are covered by native tests that pass with
+    `pio test -e native`.
 
 Scenario: wrong credentials
   Given the stored password is wrong
   When the client tries to log in
   Then @DexcomError reports a login failure that mentions password, region and follower
-  And the client waits before trying again
+  And the client makes no further login attempt until restart
 
 Scenario: expired session
   Given the client is logged in

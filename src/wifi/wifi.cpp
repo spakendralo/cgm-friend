@@ -4,7 +4,7 @@
 #include <WiFi.h>
 #include <esp_sntp.h>
 
-#include <ctime>
+#include <atomic>
 
 namespace {
 
@@ -13,8 +13,13 @@ constexpr const char *NTP_SERVER = "pool.ntp.org";
 constexpr uint32_t NTP_SYNC_INTERVAL_MS = 3UL * 60 * 60 * 1000;
 // The core retries most failures itself. This is the fallback for reasons it gives up on.
 constexpr uint32_t RETRY_INTERVAL_MS = 30UL * 1000;
-// Any time before this means the clock still runs from its 1970 power-up value.
-constexpr time_t CLOCK_SET_AFTER = 1735689600;  // 2025-01-01T00:00:00Z
+// Set by the SNTP callback, which has no context pointer. The clock itself survives a reset, so its value
+// alone cannot tell whether it was set since this startup.
+std::atomic<bool> timeSynced{false};
+
+void onTimeSync(struct timeval *) {
+  timeSynced = true;
+}
 
 const char *reasonText(uint8_t reason) {
   switch (reason) {
@@ -70,6 +75,7 @@ void WifiConnection::poll() {
     if (!ntpStarted_) {
       ntpStarted_ = true;
       esp_sntp_set_sync_interval(NTP_SYNC_INTERVAL_MS);
+      esp_sntp_set_time_sync_notification_cb(onTimeSync);
       configTime(0, 0, NTP_SERVER);
     }
     return;
@@ -84,7 +90,7 @@ bool WifiConnection::isConnected() const {
 }
 
 bool WifiConnection::isTimeSet() const {
-  return time(nullptr) >= CLOCK_SET_AFTER;
+  return timeSynced;
 }
 
 const char *WifiConnection::reason() const {

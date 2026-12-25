@@ -23,3 +23,45 @@ Known Share-wide problems (from pydexcom's notes and the Home Assistant forums):
 - **Unsupported sensors:** Stelo isn't supported by Share.
 - **No real-time alternative:** the official Dexcom API is delayed by up to an hour.
 
+
+## Dexcom Share API, as used by pydexcom
+
+Checked on 2026-12-25 against pydexcom `main` at commit `3447aa0` (2026-08-11), files `pydexcom/const.py`,
+`dexcom.py`, `glucose_reading.py` and `errors.py`. The API is unofficial and can change.
+
+**Servers** (base URL + endpoint):
+
+| Region | Base URL | Application ID |
+|---|---|---|
+| US | `https://share2.dexcom.com/ShareWebServices/Services/` | `d89443d2-327c-4a6f-89e5-496bbb0317db` |
+| OUS | `https://shareous1.dexcom.com/ShareWebServices/Services/` | `d89443d2-327c-4a6f-89e5-496bbb0317db` (same as US) |
+| JP | `https://share.dexcom.jp/ShareWebServices/Services/` | `d8665ade-9673-4e27-9ff6-92db4ce13d13` |
+
+**Calls.** All three are `POST` with header `Accept-Encoding: application/json`:
+1. `General/AuthenticatePublisherAccount`. JSON body `{"accountName", "password", "applicationId"}`. Returns the account
+   ID as a JSON string (a UUID).
+2. `General/LoginPublisherAccountById`. JSON body `{"accountId", "password", "applicationId"}`. Returns the session ID
+   as a JSON string.
+3. `Publisher/ReadPublisherLatestGlucoseValues?sessionId=…&minutes=…&maxCount=…`. Empty JSON body `{}`. `minutes` is
+   at most `1440` and `maxCount` at most `288`. The latest reading is `minutes=1440&maxCount=1`. Returns a JSON array,
+   which is empty when there are no readings in that window.
+
+The account ID can be kept, so a new session only needs call 2. An ID of `00000000-0000-0000-0000-000000000000` means
+failure. Never send it: a glucose read with that session returns an empty non-JSON body.
+
+**Reading fields.** `Value` is an integer in mg/dL. `Trend` is a string: `None`, `DoubleUp`, `SingleUp`, `FortyFiveUp`,
+`Flat`, `FortyFiveDown`, `SingleDown`, `DoubleDown`, `NotComputable`, `RateOutOfRange`. `DT` looks like
+`Date(1691455258000-0400)`: epoch milliseconds, then the UTC offset where the reading was taken. The milliseconds are
+already UTC, and the offset is only for showing local time. `WT` and `ST` exist, but pydexcom doesn't use them.
+
+**Errors.** Error responses use a non-2xx HTTP status with a JSON body `{"Code", "Message"}`:
+- `SessionIdNotFound` and `SessionNotValid`: the session expired. Log in again and retry the read once.
+- `AccountPasswordInvalid`: wrong password. Dexcom also reports a wrong region or a missing follower this way.
+- `SSO_AuthenticateMaxAttemptsExceeded`: too many failed logins, the account is temporarily locked.
+- `SSO_InternalError` with `Cannot Authenticate by AccountName` or `…by AccountId` in the message: a login failure.
+- `InvalidArgument` naming `accountName`, `password` or `UUID`: a bad request field.
+
+**TLS.** As of 2026-12-25, all three servers use Google Trust Services certificates: leaf, then `WE1`, then `GTS Root R4`.
+
+pydexcom converts to mmol/L with `0.0555`. This project uses `/ 18.0` (see `/src/glucose/glucose.sdd`). The two give
+the same result to one decimal place except near rounding boundaries.
