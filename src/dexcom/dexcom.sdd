@@ -14,6 +14,7 @@ Owns:
 
 Must:
   Login uses the publisher account: the person wearing the sensor, with sharing on and at least one follower.
+  Login uses a Dexcom username. Email and phone-number logins are not required.
   The region is configurable as `US`, `OUS` (outside US) or `JP`, each with its own server.
   The latest reading is fetched about every 5 minutes, timed from the last reading's timestamp, not a fixed timer.
   An expired session is detected and the client logs in again without user action.

@@ -1,7 +1,7 @@
 Spec: Device Settings
 
 Purpose:
-  Store the device settings on the device and let the user change them without re-flashing.
+  Read the device settings from a text file on the microSD card, so the owner can change them without re-flashing.
 
 Owns:
   @Settings
@@ -9,27 +9,57 @@ Owns:
 Must:
   Settings include: Wi-Fi network and password, Dexcom username and password, Dexcom region, unit,
     urgent low, low, high and very high thresholds, and brightness.
-  Settings are stored on the microSD card and survive reboots and firmware updates.
-  A missing or unreadable card is reported on the screen.
-  Settings can be changed on the device without a computer or re-flashing.
-  A device with no stored settings starts the setup flow automatically.
-  There is a way to clear all settings and start setup again.
+  Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
+  The owner changes settings by editing that file on a computer. There is no on-device setup flow.
+  Settings are read once at startup. A changed file takes effect after a restart.
+  Each line is `key=value`. The value is everything after the first `=`, with surrounding whitespace removed.
+  A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
+  Keys: `wifi_ssid`, `wifi_password`, `dexcom_username`, `dexcom_password`, `dexcom_region` (`us`, `ous` or `jp`),
+    `unit` (`mgdl` or `mmol`), `urgent_low`, `low`, `high`, `very_high`, `brightness`.
+  Thresholds are given in the chosen `unit` and must increase from `urgent_low` to `very_high`.
+  mg/dL thresholds are whole numbers. mmol/L thresholds have at most one decimal place, written with a comma or a
+    point, for example `3,9` or `3.9`.
+  Missing thresholds default to the values for the chosen unit, listed below.
+  `brightness` is the starting level of the brightness cycle: `high`, `medium` or `low`. `off` is not allowed.
+  The Wi-Fi keys, `dexcom_username` and `dexcom_password` are required. The other keys fall back to the defaults below
+    when missing.
+  Thresholds must lie within Dexcom's reporting range: 40 to 400 mg/dL, or 2,2 to 22,2 mmol/L. Otherwise they are
+    reported as invalid, which also catches a threshold written in the wrong unit, such as `70` with `unit=mmol`.
+  With no card, an unreadable card or no settings file, the screen explains how to create the file and shows the
+    notice that the device is not for treatment decisions.
+  A missing required key, an unknown key or an invalid value is reported on the screen by key name.
 
 Must not:
-  Show stored passwords back in clear text.
+  Write to, change or delete the settings file.
+  Treat `#` inside a value as a comment, because passwords may contain it.
+  Show the value of a password key, on the screen or in serial output, including in error messages.
 
 Exposes:
   @Settings.load
-  @Settings.save
-  @Settings.reset
 
 Tasks:
-  [?] #1 Which setup flow: a Wi-Fi hotspot with a setup web page, a serial console, or another way?
-  [ ] #2 Store and load settings.
+  [ ] #1 Read and validate the settings file.
+  [ ] #2 Show the instructions screen when the card or file is missing.
 
 Example:
-  default unit: `mg/dL`
-  default urgent low threshold: `54` mg/dL
-  default low threshold: `70` mg/dL
-  default high threshold: `180` mg/dL
-  default very high threshold: `250` mg/dL
+  default unit: `mgdl`
+  default Dexcom region: `ous`
+  default brightness: `low`
+  default thresholds with `unit=mgdl`: urgent low `54`, low `70`, high `180`, very high `250`
+  default thresholds with `unit=mmol`: urgent low `3,0`, low `3,9`, high `10,0`, very high `13,9`
+
+Example: settings file
+  # dexcom-friend settings
+  wifi_ssid=HomeNet
+  wifi_password=secret
+  dexcom_username=jane_doe
+  dexcom_password=secret
+  # us, ous or jp
+  dexcom_region=ous
+  # mgdl or mmol
+  unit=mmol
+  # thresholds in the unit above
+  urgent_low=3,0
+  low=3,9
+  high=10,0
+  very_high=13,9

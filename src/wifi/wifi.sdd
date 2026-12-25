@@ -1,7 +1,7 @@
 Spec: Wi-Fi Connection
 
 Purpose:
-  Keep the device connected to the configured Wi-Fi network.
+  Keep the device connected to the configured Wi-Fi network and its clock set to the correct time.
 
 Owns:
   @WifiConnection
@@ -10,6 +10,11 @@ Must:
   The device connects to the Wi-Fi network from @Settings at startup.
   A dropped connection is retried automatically, with no reboot or user action needed.
   The current connection state is available to the rest of the firmware.
+  After connecting, the clock is synced over NTP from `pool.ntp.org`, and again at least every 6 hours.
+  Whether the clock has been set since startup is available to the rest of the firmware.
+
+Must not:
+  Send glucose data or credentials to the NTP server.
 
 Depends on:
   @Settings
@@ -17,6 +22,7 @@ Depends on:
 Exposes:
   @WifiConnection.begin
   @WifiConnection.isConnected
+  @WifiConnection.isTimeSet
 
 Scenario: router restarts
   Given the device is connected

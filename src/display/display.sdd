@@ -15,14 +15,19 @@ Must:
   The age of the reading is shown, for example `3 min ago`.
   The value is coloured by band: urgent low, low, in range, high or very high, using thresholds from @Settings.
   Each band has its own distinct colour.
+  The band is chosen by comparing the value as drawn, in the chosen unit, with the thresholds in that unit.
+  A value below `low` is low, below `urgent_low` is urgent low, above `high` is high and above `very_high` is very
+    high. A value equal to a threshold falls in the band nearer to in range.
   Values are shown in the unit chosen in @Settings: mg/dL or mmol/L.
   mmol/L values are drawn with exactly one decimal place and a decimal comma, for example `6,8`.
   mg/dL values are drawn as positive whole numbers with no decimal, for example `123`.
   A reading older than 15 minutes replaces the value with a clear "no recent data" state.
+  Until the clock has been set, no reading is shown as current, and the screen says it is waiting for the time.
   The current connection state is shown: Wi-Fi, login or Dexcom error, with its reason.
   When requests succeed but Dexcom has no newer reading, the screen says so.
-  Each tap steps to the next brightness level in a fixed cycle ending with the display off.
-  A tap while the display is off starts the cycle again at its first level.
+  Each tap steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
+  A tap while the display is off starts the cycle again at high.
+  After startup the brightness is the level from @Settings.
 
 Must not:
   Fetch data or manage connections itself.
@@ -32,6 +37,7 @@ Depends on:
   @GlucoseReading
   @Settings
   @Arduino_CO5300
+  @TouchDrvCST
 
 Exposes:
   @GlucoseScreen.showReading
@@ -41,7 +47,7 @@ Tasks:
   [ ] #1 Lay out the main glucose screen.
   [ ] #2 Add the stale-data state.
   [ ] #3 Add touch handling for brightness.
-  [?] #4 Which touch library should drive the CST820?
+  [x] #4 Which touch library should drive the CST820? SensorLib 0.5.2, `TouchDrvCST.hpp`.
 
 Scenario: stale reading
   Given the last reading is 16 minutes old

@@ -8,8 +8,8 @@ Structure:
   ./glucose: Glucose reading model shared by the modules
   ./dexcom: Dexcom Share client
   ./display: Screen rendering and touch handling
-  ./settings: Stored device settings and the setup flow
-  ./wifi: Wi-Fi connection management
+  ./settings: Settings file on the microSD card
+  ./wifi: Wi-Fi connection management and network time
 
 Owns:
   ./main.cpp

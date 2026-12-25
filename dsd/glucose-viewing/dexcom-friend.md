@@ -15,6 +15,9 @@ source.
 
 This Solution covers the firmware on one device: settings, Wi-Fi, Dexcom Share access and the display.
 
+The wearer uses a Dexcom G7, signs in to Dexcom with a username and has an account in the outside-US region (owner,
+2026-12-25). Email and phone-number logins are not required.
+
 Possible later additions, not part of this design: a three-hour graph, sound alerts, battery operation and Nightscout as
 a second data source.
 
@@ -30,7 +33,7 @@ below describes the target state.
 - `glucose-viewing#BR-2`: the device applies the staleness limit in `FR-4`.
 - `glucose-viewing#BR-3`: connection and login failures reach the screen as readable messages.
 - `glucose-viewing#BR-4`: the unit is a stored setting; the value's number format identifies it, without a unit label.
-- `glucose-viewing#CON-1`: first-time setup includes the notice.
+- `glucose-viewing#CON-1`: the instructions screen, shown until a settings file exists, includes the notice.
 - `glucose-viewing#CON-2`: the device connects only to the configured Dexcom region, without a server in between.
 
 ## Functional Requirements
@@ -55,9 +58,10 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-4`
 - **FR-5 - MUST:** The value is coloured by five bands: urgent low, low, in range, high and very high. The four
-  thresholds between them are configurable, with defaults of 54, 70, 180 and 250 mg/dL.
-    - **Source:** owner instruction, 2026-12-25 (five bands, all thresholds configurable; colour lets the viewer judge
-      the value faster)
+  thresholds between them are configurable in the chosen unit, with defaults of 54, 70, 180 and 250 mg/dL, or 3,0,
+  3,9, 10,0 and 13,9 mmol/L.
+    - **Source:** owner instruction, 2026-12-25 (five bands, all thresholds configurable in the chosen unit; colour lets
+      the viewer judge the value faster)
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-5`
 - **FR-6 - MUST:** The owner can change settings without re-flashing, and they survive a restart.
@@ -65,8 +69,9 @@ below describes the target state.
     - **Realized by:** SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-6`
 - **FR-7 - MUST:** Each tap on the screen steps to the next brightness level in a fixed cycle that ends with the
-  display off, for example high, medium, low, off. A tap while the display is off starts the cycle again.
-    - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming). The exact levels are `TBD`.
+  display off: high (255), medium (128), low (32), off. A tap while the display is off starts the cycle again at high.
+  After power-up the display starts at low, unless the settings file names another level.
+    - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level)
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
 
@@ -93,19 +98,22 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **glucose:** defines a reading, its trend, units and age. It depends on no other part.
 - **dexcom:** logs in, fetches readings and reports failures.
 - **wifi:** keeps the network connection up and reports its state.
-- **settings:** stores the configuration and runs the setup flow.
+- **settings:** reads the configuration file from the microSD card and reports problems with it.
 - **display:** draws readings and status messages and handles touch. It never fetches data itself.
 
 Readings are stored internally in mg/dL with a UTC timestamp. Conversion to mmol/L happens for display. Judging a
-reading's age needs the correct time, so the device needs a trusted clock before it shows a value as current. How it gets
-the time is an Open Issue.
+reading's age needs the correct time, so the device needs a trusted clock before it shows a value as current. It gets the time
+over NTP (`DEC-7`).
 
 ## Design Decisions
 
 - **DEC-1 - Use the Waveshare ESP32-S3-Touch-AMOLED-1.8 V2**
     - **Decision:** The firmware targets this board only.
     - **Consequences:** It uses the CO5300 display and CST820 touch chips. Code for the V1 board does not work on it.
-    - **Source:** user instruction, 2026-12-18. The owner's reason is `TBD`.
+    - **Reasons:** the AMOLED screen has high contrast and true black, so it is readable across a room and dark enough
+      for a bedroom; the board is small enough for a desk or bedside table and looks like a finished device; it is
+      affordable and easy to buy (owner, 2026-12-25).
+    - **Source:** user instruction, 2026-12-18; reasons from the owner, 2026-12-25
 - **DEC-2 - Read from Dexcom Share directly on the device**
     - **Context:** Readings can come from Dexcom Share, the official API, a Nightscout server or the sensor's Bluetooth.
     - **Decision:** The device talks to Dexcom Share itself.
@@ -117,19 +125,26 @@ the time is an Open Issue.
     - **Context:** The owner expects existing Dexcom libraries to have parts that do not work well.
     - **Decision:** dexcom-friend gets its own Dexcom Share client. Existing projects serve as references.
     - **Consequences:** More work, but failures and recovery can be designed for this device.
-    - **Source:** user instruction, 2026-12-18. The specific weaknesses to avoid are `TBD`.
+    - **Weaknesses to avoid** (owner, 2026-12-25):
+        - an old value that looks current (`FR-4`);
+        - needing a manual restart after a session expiry, network loss or hang (`FR-3`, `NFR-1`);
+        - hard-coded or logged passwords, and TLS without certificate checks (`NFR-2`, SpecDD /src/dexcom/dexcom.sdd);
+        - missing or vague error messages, and login retry loops that can lock the account (`glucose-viewing#BR-3`,
+          SpecDD /src/dexcom/dexcom.sdd).
+    - **Source:** user instruction, 2026-12-18; weaknesses confirmed by the owner, 2026-12-25
 - **DEC-4 - Build with the Arduino framework, PlatformIO and pioarduino**
     - **Context:** The owner works in CLion. The display library needs a recent Arduino core for the ESP32.
     - **Decision:** PlatformIO builds the firmware, using the community pioarduino platform.
     - **Alternatives:** Arduino IDE, used for the first test; the standard `espressif32` platform, whose core is older;
       ESP-IDF without Arduino.
-    - **Consequences:** The build depends on a community project. `platformio.ini` uses pioarduino's moving `stable`
-      address, so the platform version can change between builds.
+    - **Consequences:** The build depends on a community project. `platformio.ini` pins pioarduino to release
+      `55.03.313` (Arduino core 3.3.13), so the platform only changes when the owner updates it. Core 4.0 is not used
+      yet (owner, 2026-12-25).
     - **Source:** SpecDD /dexcom-friend.sdd; current configuration in `platformio.ini`
 - **DEC-5 - Draw with GFX Library for Arduino**
     - **Decision:** The display is driven by this library, pinned to version 1.7.0.
     - **Consequences:** It supports the CO5300, and the owner confirmed that the hello world built with it works on the
-      board. Touch needs a separate library.
+      board. Touch needs a separate library (`DEC-8`).
     - **Source:** current configuration in `platformio.ini`
 - **DEC-6 - Keep settings on a microSD card**
     - **Decision:** All settings, including passwords, are kept on the microSD card in the device.
@@ -137,6 +152,24 @@ the time is an Open Issue.
       device. A split keeps passwords inside and everything else on the card.
     - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
       card can read the Wi-Fi and Dexcom passwords, which are stored unencrypted.
+    - **Format:** a read-only `key=value` text file, `/dexcom-friend.cfg`, edited on a computer. There is no on-device
+      setup flow. Details are in SpecDD /src/settings/settings.sdd.
+    - **Source:** owner decision, 2026-12-25
+- **DEC-7 - Get the time over NTP from `pool.ntp.org`**
+    - **Context:** A reading's age is the current time minus the reading's timestamp. The ESP32 has no battery-backed
+      clock, so it must get the time after every power-up.
+    - **Decision:** After Wi-Fi connects, the device syncs its clock over NTP from `pool.ntp.org` and repeats the sync
+      at least every 6 hours. Until the first sync succeeds, no reading is shown as current.
+    - **Alternatives:** A configurable NTP server; the `Date` header of Dexcom's HTTPS replies, which needs no extra
+      connection but is less precise.
+    - **Consequences:** A second outgoing connection, which carries no glucose data or credentials, so
+      `glucose-viewing#CON-2` still holds.
+    - **Source:** owner decision, 2026-12-25
+- **DEC-8 - Drive the CST820 touch chip with SensorLib**
+    - **Decision:** Touch uses `lewisxhe/SensorLib`, pinned to version 0.5.2, through its `TouchDrvCST.hpp` driver.
+    - **Alternatives:** A minimal own driver, which only detects taps; Waveshare's `Arduino_DriveBus`, which their
+      examples use but which is not in the PlatformIO registry and would have to be copied into `lib/`.
+    - **Consequences:** SensorLib lists the CST820 as supported, but it has not been tested on this board yet.
     - **Source:** owner decision, 2026-12-25
 
 ## SpecDD Realization
@@ -146,7 +179,7 @@ the time is an Open Issue.
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
 - `SpecDD /src/wifi/wifi.sdd`: network connection and reconnection.
-- `SpecDD /src/settings/settings.sdd`: stored settings and setup flow.
+- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
 
 ## Acceptance Criteria
@@ -175,13 +208,4 @@ the time is an Open Issue.
 
 ## Open Issues
 
-- Which Dexcom system is used: G6, G7 or ONE+? Is the login a username, an email address or a phone number?
-- Which Dexcom Share region applies?
-- Which weaknesses of existing projects must this one avoid? This completes `DEC-3`.
-- How are settings entered? A setup page opened over the device's own Wi-Fi needs a phone or computer, and a serial
-  console needs a computer. SpecDD /src/settings/settings.sdd currently requires changes "on the device without a
-  computer", which rules out the serial console.
-- Which pins connect the board's microSD slot, and what file format holds the settings? This completes `DEC-6`.
-- How does the device get the correct time? Internet time (NTP) is the usual choice, but no spec covers it yet.
-- Should the pioarduino platform be fixed to one release? `DEC-4` currently allows it to change between builds.
-- Which library drives the CST820 touch chip?
+None as of 2026-12-25.

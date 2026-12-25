@@ -21,7 +21,7 @@ In scope:
 - Presenting its value, direction and age.
 - Making missing, old or failed data recognizable.
 
-Out of scope:
+Out of scope (confirmed by the owner, 2026-12-25):
 
 - Treatment advice, insulin dosing and diagnosis.
 - Replacing the alarms of the CGM vendor's own app or receiver.
@@ -33,7 +33,8 @@ Out of scope:
 - **Viewer:** anyone reading the display. This may be the wearer.
 - **Owner:** the person who sets up and maintains the device.
 
-Whether the wearer, viewer and owner are the same person is `TBD`.
+The wearer is also the owner. Viewers are the wearer and other people near the device, such as family members (owner,
+2026-12-25). The display can therefore be seen by people other than the wearer.
 
 ## Terminology
 
@@ -105,5 +106,4 @@ Background and links: `docs/similar-projects.md`.
 
 ## Open Issues
 
-- Who will view the display: the wearer, a family member or both? This affects text size, privacy and placement.
-- Are the stated non-goals right, in particular leaving alarms to Dexcom's own app?
+None as of 2026-12-25.
