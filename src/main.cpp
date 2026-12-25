@@ -131,6 +131,7 @@ GlucoseScreenState screenState() {
   const DexcomStatus &dexcom = dexcomClient.latest();
   state.hasReading = dexcom.hasReading;
   state.reading = dexcom.reading;
+  state.history = dexcom.history;
   state.noNewerReading = dexcom.noNewerReading;
 
   if (dexcom.loginStopped) {

@@ -36,6 +36,29 @@ size_t brightnessStart(Settings::Brightness brightness);
 // The next step of the cycle high, medium, low, off; after off it starts again at high.
 size_t nextBrightness(size_t index);
 
+constexpr int64_t GRAPH_WINDOW_MS = 3LL * 60 * 60 * 1000;
+
+// The vertical range of the graph, in the unit as drawn: whole mg/dL or tenths of mmol/L.
+struct GraphScale {
+  int16_t bottom = 0;
+  int16_t top = 0;
+};
+
+// The lowest value Dexcom reports.
+constexpr int16_t DEXCOM_MIN_MGDL = 40;
+
+// The fixed vertical scale, whatever the readings are: from the lowest value Dexcom reports up to the `very_high`
+// threshold, which is already in `unit`.
+GraphScale graphScale(GlucoseUnit unit, const Settings::Thresholds &thresholds);
+
+// Horizontal position of a reading in a graph `width` pixels wide: 0 is 3 hours ago, `width - 1` is now.
+// Returns false for a reading outside the window. A reading slightly in the future is placed at now.
+bool graphX(int64_t timestampMs, int64_t nowMs, int16_t width, int16_t &x);
+
+// Vertical position of a value in a graph `height` pixels high: 0 is the top of the scale, `height - 1` the bottom.
+// Values outside the scale are clamped to its edges.
+int16_t graphY(int16_t value, const GraphScale &scale, int16_t height);
+
 }  // namespace display
 
 // Everything the glucose screen shows. The main loop fills it from the other modules.
@@ -44,6 +67,7 @@ struct GlucoseScreenState {
   int64_t nowMs = 0;  // Unix epoch milliseconds, valid when clockSet
   bool hasReading = false;
   GlucoseReading reading;
+  GlucoseHistory history;  // recent readings for the graph, newest last
   bool noNewerReading = false;
   std::string problem;        // a connection problem with its reason, or empty
   bool problemIsFatal = false;  // the problem needs the owner to act, for example a rejected login
@@ -81,6 +105,8 @@ class GlucoseScreen {
   int16_t drawWrapped(const std::string &text, const uint8_t *font, int16_t lineHeight, int16_t y, uint16_t color);
   void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
   void drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, uint16_t color);
+  void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t bottom);
+  int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t bottom);
   int16_t textWidth(const std::string &text, const uint8_t *font);
   void setBrightnessIndex(size_t index);
 

@@ -55,7 +55,7 @@ void test_request_bodies_escape_values() {
 void test_paths() {
   TEST_ASSERT_EQUAL_STRING("General/AuthenticatePublisherAccount", dexcom::authenticatePath().c_str());
   TEST_ASSERT_EQUAL_STRING("General/LoginPublisherAccountById", dexcom::loginPath().c_str());
-  TEST_ASSERT_EQUAL_STRING("Publisher/ReadPublisherLatestGlucoseValues?sessionId=abc&minutes=1440&maxCount=1",
+  TEST_ASSERT_EQUAL_STRING("Publisher/ReadPublisherLatestGlucoseValues?sessionId=abc&minutes=1440&maxCount=36",
                            dexcom::readPath("abc").c_str());
 }
 
@@ -97,10 +97,22 @@ void test_parse_date() {
   TEST_ASSERT_FALSE(dexcom::parseDate("Date(1691455258000", ms));
 }
 
+// Parses `body` and returns the newest reading, as the client shows it.
+bool parseNewest(const char *body, GlucoseReading &r, bool &empty) {
+  GlucoseHistory h;
+  if (!dexcom::parseReadings(body, h, empty)) {
+    return false;
+  }
+  if (!h.empty()) {
+    r = h.newest();
+  }
+  return true;
+}
+
 void test_parse_latest_reading() {
   GlucoseReading r;
   bool empty = true;
-  TEST_ASSERT_TRUE(dexcom::parseLatest(
+  TEST_ASSERT_TRUE(parseNewest(
       R"j([{"WT":"Date(1691455258000)","ST":"Date(1691455258000)","DT":"Date(1691455258000-0400)",)j"
       R"j("Value":123,"Trend":"FortyFiveDown"}])j",
       r, empty));
@@ -113,24 +125,57 @@ void test_parse_latest_reading() {
 void test_parse_latest_empty_and_bad() {
   GlucoseReading r;
   bool empty = false;
-  TEST_ASSERT_TRUE(dexcom::parseLatest("[]", r, empty));
+  TEST_ASSERT_TRUE(parseNewest("[]", r, empty));
   TEST_ASSERT_TRUE(empty);
-  TEST_ASSERT_FALSE(dexcom::parseLatest("", r, empty));
-  TEST_ASSERT_FALSE(dexcom::parseLatest("{}", r, empty));
-  TEST_ASSERT_FALSE(dexcom::parseLatest(R"j([{"DT":"Date(1)","Trend":"Flat"}])j", r, empty));
-  TEST_ASSERT_FALSE(dexcom::parseLatest(R"j([{"Value":"123","DT":"Date(1)"}])j", r, empty));
-  TEST_ASSERT_FALSE(dexcom::parseLatest(R"([{"Value":123,"DT":"yesterday"}])", r, empty));
-  TEST_ASSERT_FALSE(dexcom::parseLatest(R"j([{"Value":0,"DT":"Date(1)"}])j", r, empty));
+  TEST_ASSERT_FALSE(parseNewest("", r, empty));
+  TEST_ASSERT_FALSE(parseNewest("{}", r, empty));
+  TEST_ASSERT_FALSE(parseNewest(R"j([{"DT":"Date(1)","Trend":"Flat"}])j", r, empty));
+  TEST_ASSERT_FALSE(parseNewest(R"j([{"Value":"123","DT":"Date(1)"}])j", r, empty));
+  TEST_ASSERT_FALSE(parseNewest(R"([{"Value":123,"DT":"yesterday"}])", r, empty));
+  TEST_ASSERT_FALSE(parseNewest(R"j([{"Value":0,"DT":"Date(1)"}])j", r, empty));
 }
 
 void test_parse_latest_trend_variants() {
   GlucoseReading r;
   bool empty;
-  TEST_ASSERT_TRUE(dexcom::parseLatest(R"j([{"Value":100,"DT":"Date(1)","Trend":4}])j", r, empty));
+  TEST_ASSERT_TRUE(parseNewest(R"j([{"Value":100,"DT":"Date(1)","Trend":4}])j", r, empty));
   TEST_ASSERT_TRUE(r.trend == GlucoseTrend::Flat);
-  TEST_ASSERT_TRUE(dexcom::parseLatest(R"j([{"Value":100,"DT":"Date(1)","Trend":"SomethingNew"}])j", r, empty));
+  TEST_ASSERT_TRUE(parseNewest(R"j([{"Value":100,"DT":"Date(1)","Trend":"SomethingNew"}])j", r, empty));
   TEST_ASSERT_TRUE(r.trend == GlucoseTrend::None);
   TEST_ASSERT_EQUAL(100, r.mgdl);
+}
+
+void test_parse_several_readings_into_history() {
+  GlucoseHistory h;
+  bool empty = true;
+  // Newest first, as Dexcom sends them.
+  TEST_ASSERT_TRUE(dexcom::parseReadings(
+      R"j([{"Value":130,"DT":"Date(1700000600000)","Trend":"Flat"},)j"
+      R"j({"Value":120,"DT":"Date(1700000300000)","Trend":"Flat"},)j"
+      R"j({"Value":110,"DT":"Date(1700000000000)","Trend":"Flat"}])j",
+      h, empty));
+  TEST_ASSERT_FALSE(empty);
+  TEST_ASSERT_EQUAL(3, h.count);
+  TEST_ASSERT_EQUAL(110, h.readings[0].mgdl);
+  TEST_ASSERT_EQUAL(130, h.newest().mgdl);
+}
+
+void test_parse_skips_a_bad_older_reading_but_not_a_bad_newest() {
+  GlucoseHistory h;
+  bool empty;
+  TEST_ASSERT_TRUE(dexcom::parseReadings(
+      R"j([{"Value":130,"DT":"Date(1700000600000)"},{"Value":0,"DT":"Date(1700000300000)"},)j"
+      R"j({"Value":110,"DT":"Date(1700000000000)"}])j",
+      h, empty));
+  TEST_ASSERT_EQUAL(2, h.count);
+  TEST_ASSERT_EQUAL(130, h.newest().mgdl);
+
+  h.clear();
+  h.add(GlucoseReading{99, GlucoseTrend::Flat, 1});
+  TEST_ASSERT_FALSE(dexcom::parseReadings(
+      R"j([{"Value":0,"DT":"Date(1700000600000)"},{"Value":110,"DT":"Date(1700000000000)"}])j", h, empty));
+  TEST_ASSERT_EQUAL(1, h.count);  // left unchanged on failure
+  TEST_ASSERT_EQUAL(99, h.newest().mgdl);
 }
 
 // Scenario: wrong credentials. The error mentions password, region and follower.
@@ -214,6 +259,8 @@ int main() {
   RUN_TEST(test_parse_latest_reading);
   RUN_TEST(test_parse_latest_empty_and_bad);
   RUN_TEST(test_parse_latest_trend_variants);
+  RUN_TEST(test_parse_several_readings_into_history);
+  RUN_TEST(test_parse_skips_a_bad_older_reading_but_not_a_bad_newest);
   RUN_TEST(test_classify_wrong_password);
   RUN_TEST(test_classify_login_codes);
   RUN_TEST(test_classify_session_and_transport);

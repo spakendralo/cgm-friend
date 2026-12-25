@@ -18,8 +18,8 @@ This Solution covers the firmware on one device: settings, Wi-Fi, Dexcom Share a
 The wearer uses a Dexcom G7, signs in to Dexcom with a username and has an account in the outside-US region (owner,
 2026-12-25). Email and phone-number logins are not required.
 
-Possible later additions, not part of this design: a three-hour graph, sound alerts, battery operation and Nightscout as
-a second data source.
+Possible later additions, not part of this design: sound alerts, battery operation and Nightscout as a second data
+source.
 
 ## Current State
 
@@ -74,6 +74,15 @@ below describes the target state.
     - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level)
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
+
+- **FR-8 - MUST:** Below the value, a graph shows the readings of the last 3 hours as dots at their own times, with
+  the newest as a hollow ring. Its background is tinted by band, lines mark the low and high thresholds with their
+  values, and its vertical scale is fixed from 40 mg/dL (2,2 mmol/L), the lowest value Dexcom reports, up to the very
+  high threshold; a reading above it is drawn at the top edge.
+    - **Source:** owner instruction, 2026-12-25 (modelled on the Dexcom watch app; 3-hour window, tinted zones, white
+      dots; fixed scale from 40 mg/dL to the very high threshold)
+    - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/glucose/glucose.sdd
+    - **Verified by:** `AC-10`
 
 ## Quality Requirements
 
@@ -195,6 +204,8 @@ over NTP (`DEC-7`).
 - **AC-8:** A deliberately caused hang leads to an automatic restart. Over 7 days of unattended operation, new readings
   keep appearing and no manual restart is needed.
 - **AC-9:** A search of the source, repository and serial output finds no password, and the screen never shows one.
+- **AC-10:** After 3 hours of normal operation the graph shows about 36 dots matching the Dexcom app's 3-hour graph, and
+  a reading missed during a Wi-Fi outage reappears after the next successful fetch.
 
 ## Risks
 

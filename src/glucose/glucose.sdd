@@ -1,7 +1,7 @@
 Spec: Glucose Reading
 
 Purpose:
-  The data shape for one CGM glucose reading, shared by the Dexcom client and the display.
+  The data shapes for one CGM glucose reading and for the recent readings, shared by the Dexcom client and the display.
 
 Owns:
   ./glucose.h
@@ -10,6 +10,7 @@ Owns:
   @GlucoseReading
   @GlucoseTrend
   @GlucoseUnit
+  @GlucoseHistory
 
 Must:
   @GlucoseReading holds the value in mg/dL, the trend and the reading's own timestamp from Dexcom in UTC.
@@ -17,9 +18,12 @@ Must:
     `FortyFiveDown`, `SingleDown`, `DoubleDown`, `NotComputable` and `RateOutOfRange`.
   Conversion to mmol/L uses `mg/dL / 18.0` and is rounded to one decimal place.
   The age of a reading is computed from its timestamp, not from when it was fetched.
+  @GlucoseHistory holds up to 36 readings, enough for 3 hours at one reading every 5 minutes, ordered by timestamp
+    with the newest last and no two readings with the same timestamp.
 
 Must not:
   Depend on Dexcom Share, Wi-Fi or display code.
 
 Done when:
-  The mmol/L conversion and the reading age are covered by native tests that pass with `pio test -e native`.
+  The mmol/L conversion, the reading age and the @GlucoseHistory ordering are covered by native tests that pass with
+    `pio test -e native`.

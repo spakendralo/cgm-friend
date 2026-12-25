@@ -18,8 +18,18 @@ Must:
   The age of the reading is shown, for example `3 min ago`.
   The value is coloured by band: urgent low, low, in range, high or very high, using thresholds from @Settings.
   Each band has its own distinct colour: urgent low red, low orange, in range green, high yellow, very high magenta.
-  The value and the trend arrow sit side by side in the middle, the age below them, and connection problems on a
-    status line at the bottom.
+  The value and the trend arrow sit side by side in the upper part, the age below them, the graph below the age, and
+    connection problems on a status line at the bottom.
+  The graph shows the readings of the last 3 hours from @GlucoseHistory as white dots, placed by their own timestamps
+    on a time axis that ends at the current time. Dots are not joined, so missing readings leave a visible gap.
+  The newest reading is drawn as a hollow ring instead of a filled dot.
+  The graph background is divided into zones, one per band, each tinted with a dark shade of that band's colour.
+  Lines are drawn at the `low` and `high` thresholds, each labelled at the right edge with its value in the chosen
+    unit and number format.
+  The time window is labelled `3H` in the top left corner of the graph.
+  The vertical scale is fixed and never resizes with the readings: its bottom is 40 mg/dL (2,2 mmol/L), the lowest
+    value Dexcom reports, and its top is the `very_high` threshold.
+  Nothing above `very_high` is shown: a reading above it is drawn at the top edge of the graph.
   Each screen update appears at once, without visible partial drawing. The frame buffer is in PSRAM.
   Status screens show a title and wrapped text, such as the settings instructions and settings problems.
   The band is chosen by comparing the value as drawn, in the chosen unit, with the thresholds in that unit.
@@ -29,14 +39,16 @@ Must:
   mmol/L values are drawn with exactly one decimal place and a decimal comma, for example `6,8`.
   mg/dL values are drawn as positive whole numbers with no decimal, for example `123`.
   A reading older than 15 minutes replaces the value with a clear "no recent data" state.
-  Until the clock has been set, no reading is shown as current, and the screen says it is waiting for the time.
+  In the stale state the graph is still drawn, so the gap since the last reading is visible.
+  Until the clock has been set, no reading is shown as current, no graph is drawn, and the screen says it is waiting
+    for the time.
   The current connection state is shown: Wi-Fi, login or Dexcom error, with its reason.
   When requests succeed but Dexcom has no newer reading, the screen says so.
   Each tap steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
   A tap while the display is off starts the cycle again at high.
   After startup the brightness is the level from @Settings.
-  Band choice, value formatting, age text, the stale rule and the brightness cycle build and run on the host,
-    without display or touch code.
+  Band choice, value formatting, age text, the stale rule, the brightness cycle, the graph's vertical scale and dot
+    positions build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -44,6 +56,7 @@ Must not:
 
 Depends on:
   @GlucoseReading
+  @GlucoseHistory
   @Settings
   @Arduino_CO5300
   @TouchDrvCST
@@ -58,16 +71,37 @@ Tasks:
   [ ] #2 Add the stale-data state.
   [x] #3 Add touch handling for brightness.
   [x] #4 Which touch library should drive the CST820? SensorLib 0.5.2, `TouchDrvCST.hpp`.
+  [ ] #5 Draw the 3-hour graph.
 
 Done when:
-  Band choice, value formatting, age text, the stale rule and the brightness cycle are covered by native tests that
-    pass with `pio test -e native`.
+  Band choice, value formatting, age text, the stale rule, the brightness cycle, the graph's vertical scale and dot
+    positions are covered by native tests that pass with `pio test -e native`.
 
 Scenario: stale reading
   Given the last reading is 16 minutes old
   When the screen updates
   Then the glucose value is not shown as current
   And the screen says there is no recent data and how old the last reading is
+
+Scenario: graph with a missing reading
+  Given readings every 5 minutes over the last hour except one 20 minutes ago
+  When the screen updates
+  Then the graph shows a dot for each reading at its own time
+  And there is a gap where the missing reading would be
+  And the newest reading is a hollow ring
+
+Scenario: graph scale is fixed
+  Given the very high threshold is 250 mg/dL
+  And the readings in the last 3 hours are between 100 and 140 mg/dL
+  When the screen updates
+  Then the graph's vertical scale runs from 40 to 250 mg/dL
+
+Scenario: graph scale does not resize for extreme readings
+  Given the very high threshold is 250 mg/dL
+  And the last 3 hours include a reading of 40 mg/dL and one of 400 mg/dL
+  When the screen updates
+  Then the graph's vertical scale still runs from 40 to 250 mg/dL
+  And the 40 dot is at the bottom of the graph and the 400 dot at the top edge
 
 Scenario: low value
   Given the low threshold is 70 mg/dL

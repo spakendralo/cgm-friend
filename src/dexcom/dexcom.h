@@ -29,6 +29,7 @@ struct DexcomError {
 struct DexcomStatus {
   bool hasReading = false;
   GlucoseReading reading;        // the newest reading received, valid when hasReading
+  GlucoseHistory history;        // the readings of the last successful fetch, newest last
   DexcomError error;             // the last failure, or kind None after a successful request
   bool noNewerReading = false;   // the last request worked, but Dexcom had nothing newer than `reading`
   bool loginStopped = false;     // a login was rejected; nothing more is sent until restart
@@ -59,9 +60,13 @@ bool parseTrend(const char *text, GlucoseTrend &trend);
 // Parses `Date(1691455258000-0400)` into epoch milliseconds. The offset is ignored: the milliseconds are UTC.
 bool parseDate(const char *text, int64_t &epochMs);
 
-// Parses a glucose read response. Returns false when the format is unexpected.
+// Readings asked for with each fetch: enough for the 3-hour graph.
+constexpr unsigned READ_COUNT = GlucoseHistory::CAPACITY;
+
+// Parses a glucose read response, newest first, into `history`, which is replaced. Returns false when the format is
+// unexpected or the newest reading is invalid; an invalid older reading is skipped.
 // An empty array is valid and sets `empty`.
-bool parseLatest(const std::string &body, GlucoseReading &reading, bool &empty);
+bool parseReadings(const std::string &body, GlucoseHistory &history, bool &empty);
 
 // Classifies a failed request from its HTTP status and body. `httpStatus` below 0 is a transport error.
 DexcomError classify(int httpStatus, const std::string &body, DexcomRegion region);
@@ -82,7 +87,7 @@ uint32_t nextFetchDelayMs(int64_t readingMs, int64_t nowMs);
 
 #include <atomic>
 
-// Logs in to Dexcom Share and keeps fetching the latest reading in a background task.
+// Logs in to Dexcom Share and keeps fetching the latest readings in a background task.
 class DexcomShareClient {
  public:
   // Starts the background task. Requests begin once the clock has been set.
@@ -117,6 +122,7 @@ class DexcomShareClient {
   bool stopped_ = false;
   bool hasReading_ = false;
   GlucoseReading lastReading_;
+  GlucoseHistory history_;
 
   void beat() { heartbeatMs_ = millis(); }
 

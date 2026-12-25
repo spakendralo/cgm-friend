@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 // Unit a glucose value is shown and configured in. Readings themselves are always stored in mg/dL.
@@ -33,4 +34,20 @@ struct GlucoseReading {
 
   // Age of the reading at `nowMs` (Unix epoch milliseconds), from its own timestamp. Negative if the clocks disagree.
   int64_t ageMs(int64_t nowMs) const;
+};
+
+// The newest readings, oldest first and newest last, at most one per timestamp.
+struct GlucoseHistory {
+  static constexpr size_t CAPACITY = 36;  // 3 hours at one reading every 5 minutes
+
+  GlucoseReading readings[CAPACITY];
+  size_t count = 0;
+
+  // Adds a reading in timestamp order, in any order of calls. A reading with a timestamp already held replaces it.
+  // When full, the oldest reading is dropped; a reading older than all of them is ignored.
+  void add(const GlucoseReading &reading);
+
+  void clear() { count = 0; }
+  bool empty() const { return count == 0; }
+  const GlucoseReading &newest() const { return readings[count - 1]; }  // valid when not empty
 };

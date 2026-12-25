@@ -89,6 +89,89 @@ void test_brightness_cycle() {
   }
 }
 
+namespace {
+
+constexpr int64_t NOW = 1700000000000LL;
+constexpr int64_t MINUTE = 60000;
+
+GlucoseReading readingAt(uint16_t mgdl, int64_t minutesAgo) {
+  GlucoseReading r;
+  r.mgdl = mgdl;
+  r.timestampMs = NOW - minutesAgo * MINUTE;
+  return r;
+}
+
+}  // namespace
+
+// Scenario: graph scale is fixed
+void test_graph_scale_runs_from_dexcom_minimum_to_very_high() {
+  const display::GraphScale mgdl = display::graphScale(GlucoseUnit::MgDl, MGDL);
+  TEST_ASSERT_EQUAL_INT16(40, mgdl.bottom);
+  TEST_ASSERT_EQUAL_INT16(250, mgdl.top);
+
+  // mmol/L works in tenths: 2,2 to 13,9.
+  const display::GraphScale mmol = display::graphScale(GlucoseUnit::MmolL, MMOL);
+  TEST_ASSERT_EQUAL_INT16(22, mmol.bottom);
+  TEST_ASSERT_EQUAL_INT16(139, mmol.top);
+}
+
+// Scenario: graph scale does not resize for extreme readings
+void test_graph_places_extreme_readings_at_the_edges() {
+  const display::GraphScale scale = display::graphScale(GlucoseUnit::MgDl, MGDL);
+  const int16_t height = 100;
+  TEST_ASSERT_EQUAL_INT16(height - 1, display::graphY(40, scale, height));
+  TEST_ASSERT_EQUAL_INT16(0, display::graphY(250, scale, height));
+  TEST_ASSERT_EQUAL_INT16(0, display::graphY(400, scale, height));  // above very high: at the top edge
+  const int16_t yHigh = display::graphY(180, scale, height);
+  const int16_t yLow = display::graphY(70, scale, height);
+  TEST_ASSERT_TRUE(yHigh > 0 && yLow > yHigh && yLow < height - 1);
+}
+
+// Scenario: graph with a missing reading
+void test_graph_places_dots_by_their_own_time() {
+  const int16_t width = 361;  // 30 s per pixel over 3 hours
+  GlucoseHistory h;
+  for (int m = 0; m <= 60; m += 5) {
+    if (m != 20) {
+      h.add(readingAt(120, m));
+    }
+  }
+  TEST_ASSERT_EQUAL(12, h.count);
+  int16_t previous = -1;
+  int16_t widestGap = 0;
+  for (size_t i = 0; i < h.count; ++i) {
+    int16_t x;
+    TEST_ASSERT_TRUE(display::graphX(h.readings[i].timestampMs, NOW, width, x));
+    if (previous >= 0 && x - previous > widestGap) {
+      widestGap = x - previous;
+    }
+    previous = x;
+  }
+  TEST_ASSERT_EQUAL(width - 1, previous);  // the newest reading is at now, the right edge
+  TEST_ASSERT_EQUAL(20, widestGap);        // two 5-minute steps where the reading is missing
+}
+
+void test_graph_x_window_edges() {
+  int16_t x;
+  TEST_ASSERT_TRUE(display::graphX(NOW - display::GRAPH_WINDOW_MS, NOW, 100, x));
+  TEST_ASSERT_EQUAL(0, x);
+  TEST_ASSERT_TRUE(display::graphX(NOW - display::GRAPH_WINDOW_MS / 2, NOW, 101, x));
+  TEST_ASSERT_EQUAL(50, x);
+  TEST_ASSERT_FALSE(display::graphX(NOW - display::GRAPH_WINDOW_MS - 1, NOW, 100, x));
+  TEST_ASSERT_TRUE(display::graphX(NOW + MINUTE, NOW, 100, x));  // small clock difference: placed at now
+  TEST_ASSERT_EQUAL(99, x);
+  TEST_ASSERT_FALSE(display::graphX(NOW + 60 * MINUTE, NOW, 100, x));
+}
+
+void test_graph_y_maps_top_to_zero_and_clamps() {
+  const display::GraphScale scale{60, 260};
+  TEST_ASSERT_EQUAL(0, display::graphY(260, scale, 101));
+  TEST_ASSERT_EQUAL(100, display::graphY(60, scale, 101));
+  TEST_ASSERT_EQUAL(50, display::graphY(160, scale, 101));
+  TEST_ASSERT_EQUAL(0, display::graphY(400, scale, 101));
+  TEST_ASSERT_EQUAL(100, display::graphY(20, scale, 101));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -98,5 +181,10 @@ int main() {
   RUN_TEST(test_age_text);
   RUN_TEST(test_stale_after_15_minutes);
   RUN_TEST(test_brightness_cycle);
+  RUN_TEST(test_graph_scale_runs_from_dexcom_minimum_to_very_high);
+  RUN_TEST(test_graph_places_extreme_readings_at_the_edges);
+  RUN_TEST(test_graph_places_dots_by_their_own_time);
+  RUN_TEST(test_graph_x_window_edges);
+  RUN_TEST(test_graph_y_maps_top_to_zero_and_clamps);
   return UNITY_END();
 }

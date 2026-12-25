@@ -1,7 +1,7 @@
 Spec: Dexcom Share Client
 
 Purpose:
-  Log in to Dexcom Share with the publisher account and fetch the latest glucose reading.
+  Log in to Dexcom Share with the publisher account and fetch the latest glucose readings.
 
 References:
   ../glucose/glucose.sdd
@@ -20,6 +20,8 @@ Must:
   Login uses a Dexcom username. Email and phone-number logins are not required.
   The region is configurable as `US`, `OUS` (outside US) or `JP`, each with its own server.
   The latest reading is fetched about every 5 minutes, timed from the last reading's timestamp, not a fixed timer.
+  Each fetch asks for the newest 36 readings of the last 24 hours and replaces @GlucoseHistory with them, so a gap
+    after an outage is filled at the next successful fetch.
   An expired session is detected and the client logs in again without user action.
   Network failures are retried with increasing delays, up to a maximum of 5 minutes between attempts.
   Every failure is reported as a @DexcomError with a short, human-readable reason.
@@ -37,6 +39,7 @@ Must not:
 
 Depends on:
   @GlucoseReading
+  @GlucoseHistory
   @Settings
   @ArduinoJson
   @NetworkClientSecure
@@ -64,6 +67,7 @@ Tasks:
   [x] #2 Implement login and fetch of the latest reading.
   [ ] #3 Implement re-login and retry with increasing delays.
   [ ] #4 Check the expired session scenario on the board, once a real session has expired.
+  [x] #5 Fetch the newest 36 readings and expose them as @GlucoseHistory.
 
 Done when:
   All scenarios have been checked against a real account.

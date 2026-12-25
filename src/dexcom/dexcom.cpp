@@ -126,7 +126,7 @@ std::string loginBody(const std::string &accountId, const std::string &password,
 }
 
 std::string readPath(const std::string &sessionId) {
-  return std::string(READ_ENDPOINT) + "?sessionId=" + sessionId + "&minutes=1440&maxCount=1";
+  return std::string(READ_ENDPOINT) + "?sessionId=" + sessionId + "&minutes=1440&maxCount=" + std::to_string(READ_COUNT);
 }
 
 std::string authenticatePath() {
@@ -197,41 +197,58 @@ bool parseDate(const char *text, int64_t &epochMs) {
   return true;
 }
 
-bool parseLatest(const std::string &body, GlucoseReading &reading, bool &empty) {
+namespace {
+
+bool parseReading(JsonObjectConst entry, GlucoseReading &reading) {
+  if (entry.isNull() || !entry["Value"].is<int>() || !entry["DT"].is<const char *>()) {
+    return false;
+  }
+  const int value = entry["Value"].as<int>();
+  if (value <= 0 || value > 1000) {
+    return false;
+  }
+  GlucoseReading parsed;
+  parsed.mgdl = static_cast<uint16_t>(value);
+  if (!parseDate(entry["DT"].as<const char *>(), parsed.timestampMs)) {
+    return false;
+  }
+  // An unknown trend name keeps the value, which is still valid, and shows no arrow.
+  parsed.trend = GlucoseTrend::None;
+  if (entry["Trend"].is<const char *>()) {
+    parseTrend(entry["Trend"].as<const char *>(), parsed.trend);
+  } else if (entry["Trend"].is<int>()) {
+    // Older API versions sent the trend as a number in the same order.
+    const int index = entry["Trend"].as<int>();
+    if (index >= 0 && index < static_cast<int>(sizeof(TREND_NAMES) / sizeof(TREND_NAMES[0]))) {
+      parsed.trend = TREND_NAMES[index].trend;
+    }
+  }
+  reading = parsed;
+  return true;
+}
+
+}  // namespace
+
+bool parseReadings(const std::string &body, GlucoseHistory &history, bool &empty) {
   JsonDocument doc;
   if (deserializeJson(doc, body) != DeserializationError::Ok || !doc.is<JsonArrayConst>()) {
     return false;
   }
   JsonArrayConst readings = doc.as<JsonArrayConst>();
   empty = readings.size() == 0;
-  if (empty) {
-    return true;
-  }
-  JsonObjectConst first = readings[0];
-  if (first.isNull() || !first["Value"].is<int>() || !first["DT"].is<const char *>()) {
-    return false;
-  }
-  const int value = first["Value"].as<int>();
-  if (value <= 0 || value > 1000) {
-    return false;
-  }
-  GlucoseReading parsed;
-  parsed.mgdl = static_cast<uint16_t>(value);
-  if (!parseDate(first["DT"].as<const char *>(), parsed.timestampMs)) {
-    return false;
-  }
-  // An unknown trend name keeps the value, which is still valid, and shows no arrow.
-  parsed.trend = GlucoseTrend::None;
-  if (first["Trend"].is<const char *>()) {
-    parseTrend(first["Trend"].as<const char *>(), parsed.trend);
-  } else if (first["Trend"].is<int>()) {
-    // Older API versions sent the trend as a number in the same order.
-    const int index = first["Trend"].as<int>();
-    if (index >= 0 && index < static_cast<int>(sizeof(TREND_NAMES) / sizeof(TREND_NAMES[0]))) {
-      parsed.trend = TREND_NAMES[index].trend;
+  GlucoseHistory parsed;
+  bool first = true;
+  for (JsonObjectConst entry : readings) {
+    GlucoseReading reading;
+    if (parseReading(entry, reading)) {
+      parsed.add(reading);
+    } else if (first) {
+      // The newest reading is the one shown as the value, so its format must be right.
+      return false;
     }
+    first = false;
   }
-  reading = parsed;
+  history = parsed;
   return true;
 }
 
@@ -561,9 +578,9 @@ bool DexcomShareClient::readLatest(DexcomError &error, bool &gotNewer) {
     error = dexcom::classify(status, response, region_);
     return false;
   }
-  GlucoseReading reading;
+  GlucoseHistory history;
   bool empty = false;
-  if (!dexcom::parseLatest(response, reading, empty)) {
+  if (!dexcom::parseReadings(response, history, empty)) {
     error = ::error(DexcomError::Kind::BadResponse, "unexpected glucose response");
     return false;
   }
@@ -571,11 +588,13 @@ bool DexcomShareClient::readLatest(DexcomError &error, bool &gotNewer) {
     error = ::error(DexcomError::Kind::NoReadings, "no readings in the last 24 hours");
     return false;
   }
+  const GlucoseReading &reading = history.newest();
   gotNewer = !hasReading_ || reading.timestampMs > lastReading_.timestampMs;
   if (gotNewer) {
     lastReading_ = reading;
     hasReading_ = true;
   }
+  history_ = history;
   error = DexcomError();
   return true;
 }
@@ -609,6 +628,7 @@ void DexcomShareClient::publish(const DexcomError &error, bool gotNewer) {
   xSemaphoreTake(lock_, portMAX_DELAY);
   shared_.hasReading = hasReading_;
   shared_.reading = lastReading_;
+  shared_.history = history_;
   shared_.error = error;
   shared_.noNewerReading = error.kind == DexcomError::Kind::None && !gotNewer;
   shared_.loginStopped = stopped_;

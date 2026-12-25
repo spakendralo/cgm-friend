@@ -61,6 +61,49 @@ size_t nextBrightness(size_t index) {
   return (index + 1) % BRIGHTNESS_COUNT;
 }
 
+namespace {
+
+// A reading this far in the future is taken as a small clock difference and placed at now.
+constexpr int64_t FUTURE_TOLERANCE_MS = 5LL * 60 * 1000;
+
+bool inWindow(int64_t timestampMs, int64_t nowMs) {
+  return timestampMs >= nowMs - GRAPH_WINDOW_MS && timestampMs <= nowMs + FUTURE_TOLERANCE_MS;
+}
+
+}  // namespace
+
+GraphScale graphScale(GlucoseUnit unit, const Settings::Thresholds &thresholds) {
+  GlucoseReading lowest;
+  lowest.mgdl = DEXCOM_MIN_MGDL;
+  GraphScale scale;
+  scale.bottom = valueInUnit(lowest, unit);
+  scale.top = thresholds.veryHigh;
+  return scale;
+}
+
+bool graphX(int64_t timestampMs, int64_t nowMs, int16_t width, int16_t &x) {
+  if (!inWindow(timestampMs, nowMs) || width < 2) {
+    return false;
+  }
+  const int64_t sinceStart = (timestampMs > nowMs ? nowMs : timestampMs) - (nowMs - GRAPH_WINDOW_MS);
+  x = static_cast<int16_t>((sinceStart * (width - 1) + GRAPH_WINDOW_MS / 2) / GRAPH_WINDOW_MS);
+  return true;
+}
+
+int16_t graphY(int16_t value, const GraphScale &scale, int16_t height) {
+  if (value > scale.top) {
+    value = scale.top;
+  }
+  if (value < scale.bottom) {
+    value = scale.bottom;
+  }
+  const int32_t range = scale.top - scale.bottom;
+  if (range <= 0 || height < 2) {
+    return 0;
+  }
+  return static_cast<int16_t>((static_cast<int32_t>(scale.top - value) * (height - 1) + range / 2) / range);
+}
+
 }  // namespace display
 
 #ifdef ARDUINO
@@ -70,6 +113,7 @@ size_t nextBrightness(size_t index) {
 #include <TouchDrvCST.hpp>
 #include <Wire.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 
@@ -104,15 +148,28 @@ const uint8_t *const FONT_SMALL = u8g2_font_helvR14_tr;
 constexpr int16_t LINE_LARGE = 32;
 constexpr int16_t LINE_SMALL = 22;
 
-// Layout of the glucose screen.
-constexpr int16_t VALUE_BASELINE = 235;
+// Layout of the glucose screen: value and age in the upper part, the graph below, the status line at the bottom.
+constexpr int16_t VALUE_BASELINE = 112;
 constexpr int16_t VALUE_HEIGHT = 92;
 constexpr int16_t ARROW_GAP = 18;
 constexpr int16_t ARROW_BOX = 70;
 constexpr int16_t DOUBLE_ARROW_BOX = 104;
-constexpr int16_t AGE_BASELINE = 305;
-constexpr int16_t NOTE_BASELINE = 342;
+constexpr int16_t AGE_BASELINE = 156;
+constexpr int16_t NOTE_BASELINE = 182;
+constexpr int16_t HEADLINE_BASELINE = 100;
+constexpr int16_t DETAIL_BASELINE = 140;
 constexpr int16_t BOTTOM_MARGIN = 14;
+
+// The graph. It reaches down to the status line, or close to the bottom edge when there is none.
+constexpr int16_t GRAPH_TOP = 194;
+constexpr int16_t GRAPH_BOTTOM_MAX = HEIGHT - 18;
+constexpr int16_t GRAPH_SIDE = 8;          // the graph is wider than the text margins
+constexpr int16_t GRAPH_LABEL_GAP = 4;     // between the graph and its threshold labels
+constexpr int16_t STATUS_ASCENT = 15;      // height of FONT_SMALL above its baseline
+constexpr int16_t STATUS_GAP = 10;         // between the graph and the status line
+constexpr int16_t DOT_RADIUS = 3;
+constexpr int16_t RING_RADIUS = 5;
+constexpr int16_t DOT_INSET = RING_RADIUS + 1;  // keeps every dot and the ring inside the graph
 
 constexpr uint16_t COLOR_BLACK = RGB565_BLACK;
 constexpr uint16_t COLOR_WHITE = RGB565_WHITE;
@@ -124,6 +181,13 @@ constexpr uint16_t COLOR_YELLOW = RGB565(255, 230, 0);
 constexpr uint16_t COLOR_MAGENTA = RGB565(255, 60, 255);
 constexpr uint16_t COLOR_CYAN = RGB565(80, 210, 255);
 
+// Dark shades of the band colours, for the graph zones.
+constexpr uint16_t COLOR_ZONE_RED = RGB565(64, 10, 10);
+constexpr uint16_t COLOR_ZONE_ORANGE = RGB565(64, 35, 0);
+constexpr uint16_t COLOR_ZONE_GREEN = RGB565(10, 52, 15);
+constexpr uint16_t COLOR_ZONE_YELLOW = RGB565(60, 54, 0);
+constexpr uint16_t COLOR_ZONE_MAGENTA = RGB565(60, 15, 60);
+
 uint16_t bandColor(GlucoseBand band) {
   switch (band) {
     case GlucoseBand::UrgentLow: return COLOR_RED;
@@ -133,6 +197,17 @@ uint16_t bandColor(GlucoseBand band) {
     case GlucoseBand::VeryHigh: return COLOR_MAGENTA;
   }
   return COLOR_WHITE;
+}
+
+uint16_t zoneColor(GlucoseBand band) {
+  switch (band) {
+    case GlucoseBand::UrgentLow: return COLOR_ZONE_RED;
+    case GlucoseBand::Low: return COLOR_ZONE_ORANGE;
+    case GlucoseBand::InRange: return COLOR_ZONE_GREEN;
+    case GlucoseBand::High: return COLOR_ZONE_YELLOW;
+    case GlucoseBand::VeryHigh: return COLOR_ZONE_MAGENTA;
+  }
+  return COLOR_BLACK;
 }
 
 uint16_t toneColor(StatusTone tone) {
@@ -334,6 +409,80 @@ void GlucoseScreen::drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, ui
   }
 }
 
+int16_t GlucoseScreen::graphRowFor(int16_t value, const display::GraphScale &scale, int16_t bottom) {
+  return GRAPH_TOP + DOT_INSET + display::graphY(value, scale, bottom - GRAPH_TOP - 2 * DOT_INSET);
+}
+
+void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t bottom) {
+  const display::GraphScale scale = display::graphScale(unit_, thresholds_);
+  const std::string highLabel = display::formatValue(thresholds_.high, unit_);
+  const std::string lowLabel = display::formatValue(thresholds_.low, unit_);
+  const int16_t labelWidth = std::max(textWidth(highLabel, FONT_SMALL), textWidth(lowLabel, FONT_SMALL));
+  const int16_t left = GRAPH_SIDE;
+  const int16_t right = WIDTH - GRAPH_SIDE - labelWidth - GRAPH_LABEL_GAP;
+  const int16_t width = right - left;
+
+  // A zone boundary at a threshold; a threshold beyond the scale puts it at the graph's edge.
+  auto boundary = [&](int16_t threshold) -> int16_t {
+    if (threshold >= scale.top) {
+      return GRAPH_TOP;
+    }
+    if (threshold <= scale.bottom) {
+      return bottom;
+    }
+    return graphRowFor(threshold, scale, bottom);
+  };
+  const int16_t yVeryHigh = boundary(thresholds_.veryHigh);
+  const int16_t yHigh = boundary(thresholds_.high);
+  const int16_t yLow = boundary(thresholds_.low);
+  const int16_t yUrgentLow = boundary(thresholds_.urgentLow);
+  auto zone = [&](int16_t from, int16_t to, GlucoseBand band) {
+    if (to > from) {
+      canvas_->fillRect(left, from, width, to - from, zoneColor(band));
+    }
+  };
+  zone(GRAPH_TOP, yVeryHigh, GlucoseBand::VeryHigh);
+  zone(yVeryHigh, yHigh, GlucoseBand::High);
+  zone(yHigh, yLow, GlucoseBand::InRange);
+  zone(yLow, yUrgentLow, GlucoseBand::Low);
+  zone(yUrgentLow, bottom, GlucoseBand::UrgentLow);
+
+  // The low and high lines, labelled with their values right of the graph.
+  auto line = [&](int16_t threshold, const std::string &label, uint16_t color) {
+    const int16_t y = graphRowFor(threshold, scale, bottom);
+    canvas_->fillRect(left, y - 1, width, 2, color);
+    canvas_->setFont(FONT_SMALL);
+    canvas_->setTextColor(color);
+    canvas_->setCursor(right + GRAPH_LABEL_GAP, y + 7);
+    canvas_->print(label.c_str());
+  };
+  line(thresholds_.high, highLabel, COLOR_YELLOW);
+  line(thresholds_.low, lowLabel, COLOR_ORANGE);
+
+  canvas_->setFont(FONT_SMALL);
+  canvas_->setTextColor(COLOR_MUTED);
+  canvas_->setCursor(left + 6, GRAPH_TOP + 18);
+  canvas_->print("3H");
+
+  // One dot per reading at its own time; nothing joins them, so a missing reading leaves a gap.
+  const int16_t dotsWidth = width - 2 * DOT_INSET;
+  for (size_t i = 0; i < history.count; ++i) {
+    const GlucoseReading &r = history.readings[i];
+    int16_t x;
+    if (!display::graphX(r.timestampMs, nowMs, dotsWidth, x)) {
+      continue;
+    }
+    x += left + DOT_INSET;
+    const int16_t y = graphRowFor(display::valueInUnit(r, unit_), scale, bottom);
+    if (i + 1 == history.count) {
+      canvas_->drawCircle(x, y, RING_RADIUS, COLOR_WHITE);
+      canvas_->drawCircle(x, y, RING_RADIUS - 1, COLOR_WHITE);
+    } else {
+      canvas_->fillCircle(x, y, DOT_RADIUS, COLOR_WHITE);
+    }
+  }
+}
+
 void GlucoseScreen::flushIfChanged(const std::string &key) {
   shownKey_ = key;
   canvas_->flush();
@@ -392,9 +541,17 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   }
 
   const GlucoseTrend trend = valueText.empty() ? GlucoseTrend::None : state.reading.trend;
-  const std::string key = "reading|" + headline + "|" + detail + "|" + valueText + "|" +
-                          std::to_string(valueColor) + "|" + std::to_string(static_cast<int>(trend)) + "|" + ageText +
-                          "|" + note + "|" + state.problem + "|" + (state.problemIsFatal ? "!" : "");
+  // No graph before the clock is set: its time axis ends at the current time.
+  const bool graph = state.clockSet && !state.history.empty();
+  std::string key = "reading|" + headline + "|" + detail + "|" + valueText + "|" + std::to_string(valueColor) + "|" +
+                    std::to_string(static_cast<int>(trend)) + "|" + ageText + "|" + note + "|" + state.problem + "|" +
+                    (state.problemIsFatal ? "!" : "");
+  if (graph) {
+    // Dots move left as time passes, so the graph is redrawn each minute and whenever the readings change.
+    key += "|graph|" + std::to_string(state.nowMs / 60000) + "|" + std::to_string(state.history.count) + "|" +
+           std::to_string(state.history.readings[0].timestampMs) + "|" +
+           std::to_string(state.history.newest().timestampMs);
+  }
   if (key == shownKey_) {
     return;
   }
@@ -417,17 +574,22 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
       drawCentered(note, FONT_SMALL, NOTE_BASELINE, COLOR_MUTED);
     }
   } else {
-    drawCentered(headline, FONT_LARGE, 205, COLOR_WHITE);
+    drawCentered(headline, FONT_LARGE, HEADLINE_BASELINE, COLOR_WHITE);
     if (!detail.empty()) {
-      drawCentered(detail, FONT_MEDIUM, 250, COLOR_MUTED);
+      drawCentered(detail, FONT_MEDIUM, DETAIL_BASELINE, COLOR_MUTED);
     }
   }
-
+  // The status line sits at the bottom; the graph takes the space above it.
+  int16_t graphBottom = GRAPH_BOTTOM_MAX;
   if (!state.problem.empty()) {
     const auto lines = wrapLines(
         state.problem, [&](const std::string &s) { return textWidth(s, FONT_SMALL); }, WIDTH - 2 * MARGIN);
     const int16_t top = HEIGHT - BOTTOM_MARGIN - static_cast<int16_t>(lines.size() - 1) * LINE_SMALL;
     drawWrapped(state.problem, FONT_SMALL, LINE_SMALL, top, state.problemIsFatal ? COLOR_RED : COLOR_YELLOW);
+    graphBottom = top - STATUS_ASCENT - STATUS_GAP;
+  }
+  if (graph && graphBottom - GRAPH_TOP > 4 * DOT_INSET) {
+    drawGraph(state.history, state.nowMs, graphBottom);
   }
   flushIfChanged(key);
 }
