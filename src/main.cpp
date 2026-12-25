@@ -2,9 +2,11 @@
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
 
+#include <ctime>
 #include <string>
 
 #include "settings/settings.h"
+#include "wifi/wifi.h"
 
 // Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 (CO5300 display, QSPI)
 constexpr int8_t PIN_LCD_CS = 12;
@@ -35,6 +37,7 @@ constexpr uint8_t BRIGHTNESS_LOW = 32;
 constexpr int16_t MARGIN = 16;
 constexpr uint8_t CHAR_WIDTH = 6;   // built-in font, per text size step
 constexpr uint8_t CHAR_HEIGHT = 8;
+constexpr uint32_t STATUS_INTERVAL_MS = 1000;
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     PIN_LCD_CS, PIN_LCD_SCLK,
@@ -44,6 +47,9 @@ Arduino_CO5300 *gfx = new Arduino_CO5300(
     bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT, LCD_COL_OFFSET, 0, 0, 0);
 
 bool displayReady = false;
+bool settingsOk = false;
+WifiConnection wifi;
+int16_t statusY = 0;  // top of the live status lines on the settings-loaded screen
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
   Wire.beginTransmission(EXPANDER_ADDR);
@@ -160,8 +166,43 @@ void drawProblems(const SettingsResult &result) {
 void drawSettingsLoaded(const Settings &settings) {
   gfx->fillScreen(RGB565_BLACK);
   int16_t y = drawWrapped("Settings loaded", 40, 3, RGB565_GREEN);
-  y = drawWrapped("Wi-Fi: " + settings.wifiSsid, y + 8, 2, RGB565_WHITE);
-  drawWrapped("Connecting is not implemented yet.", y + 8, 2, RGB565_LIGHTGREY);
+  statusY = drawWrapped("Network: " + settings.wifiSsid, y + 8, 2, RGB565_WHITE) + 8;
+}
+
+std::string wifiStatusText() {
+  if (wifi.isConnected()) {
+    return "Wi-Fi: connected";
+  }
+  const std::string reason = wifi.reason();
+  return reason.empty() ? "Wi-Fi: connecting..." : "Wi-Fi: " + reason + ", retrying";
+}
+
+std::string clockStatusText() {
+  if (!wifi.isTimeSet()) {
+    return "Clock: waiting for the time";
+  }
+  const time_t now = time(nullptr);
+  struct tm utc;
+  gmtime_r(&now, &utc);
+  char text[40];
+  strftime(text, sizeof(text), "Clock: %Y-%m-%d %H:%M:%S UTC", &utc);
+  return text;
+}
+
+// Redraws the Wi-Fi and clock lines, and logs Wi-Fi changes to serial.
+void updateStatus() {
+  static std::string lastWifi;
+  const std::string wifiText = wifiStatusText();
+  if (wifiText != lastWifi) {
+    lastWifi = wifiText;
+    Serial.println(wifiText.c_str());
+  }
+  if (!displayReady) {
+    return;
+  }
+  gfx->fillRect(0, statusY, LCD_WIDTH, 80, RGB565_BLACK);
+  const int16_t y = drawWrapped(wifiText, statusY, 2, wifi.isConnected() ? RGB565_GREEN : RGB565_YELLOW);
+  drawWrapped(clockStatusText(), y + 4, 2, wifi.isTimeSet() ? RGB565_GREEN : RGB565_YELLOW);
 }
 
 // Serial output never includes setting values, only status and problem key names.
@@ -219,8 +260,22 @@ void setup() {
     }
     showSettingsResult(result);
   }
+
+  settingsOk = result.status == SettingsStatus::Ok;
+  if (settingsOk) {
+    wifi.begin(result.settings);
+  }
 }
 
 void loop() {
+  static uint32_t lastStatusMs = 0;
+  if (settingsOk) {
+    wifi.poll();
+    const uint32_t now = millis();
+    if (now - lastStatusMs >= STATUS_INTERVAL_MS) {
+      lastStatusMs = now;
+      updateStatus();
+    }
+  }
   delay(10);
 }

@@ -1,0 +1,63 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../glucose/glucose.h"
+
+struct SettingsResult;
+
+// Device settings from `/dexcom-friend.cfg` on the microSD card.
+struct Settings {
+  enum class Region { US, OUS, JP };
+  enum class Brightness { High, Medium, Low };
+
+  // Thresholds in the chosen unit: whole mg/dL, or tenths of mmol/L (`39` means 3,9 mmol/L).
+  struct Thresholds {
+    int16_t urgentLow;
+    int16_t low;
+    int16_t high;
+    int16_t veryHigh;
+  };
+
+  std::string wifiSsid;
+  std::string wifiPassword;
+  std::string dexcomUsername;
+  std::string dexcomPassword;
+  Region dexcomRegion = Region::OUS;
+  GlucoseUnit unit = GlucoseUnit::MgDl;
+  Thresholds thresholds = defaultThresholds(GlucoseUnit::MgDl);
+  Brightness brightness = Brightness::Low;
+
+  static Thresholds defaultThresholds(GlucoseUnit unit);
+
+  // Parses and validates the text of a settings file. Builds on the host, for tests.
+  static SettingsResult parse(const std::string &text);
+
+#ifdef ARDUINO
+  // Mounts the microSD card, reads the settings file, parses it and unmounts the card.
+  // The IO expander must already have set pin 7 HIGH at least 3 s earlier.
+  static SettingsResult load();
+#endif
+};
+
+enum class SettingsStatus {
+  Ok,
+  NoCard,      // the card could not be mounted
+  NoFile,      // the card is mounted, but there is no settings file
+  ReadError,   // the file exists but could not be read
+  Invalid,     // the file was read, see the problems
+};
+
+// One problem in the settings file. `where` is a key name or `line N`. Neither field ever contains a value.
+struct SettingsProblem {
+  std::string where;
+  std::string reason;
+};
+
+struct SettingsResult {
+  SettingsStatus status = SettingsStatus::Ok;
+  Settings settings;
+  std::vector<SettingsProblem> problems;
+};

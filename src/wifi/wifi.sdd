@@ -11,7 +11,10 @@ Owns:
 Must:
   The device connects to the Wi-Fi network from @Settings at startup.
   A dropped connection is retried automatically, with no reboot or user action needed.
+  While disconnected, a new connection attempt starts at least every 30 seconds, whatever the disconnect reason.
   The current connection state is available to the rest of the firmware.
+  The reason for the last lost or failed connection is available as a short text, for example `network not found`
+    or `wrong password?`.
   After connecting, the clock is synced over NTP from `pool.ntp.org`, and again at least every 6 hours.
   Whether the clock has been set since startup is available to the rest of the firmware.
 
@@ -23,8 +26,14 @@ Depends on:
 
 Exposes:
   @WifiConnection.begin
+  @WifiConnection.poll
   @WifiConnection.isConnected
+  @WifiConnection.reason
   @WifiConnection.isTimeSet
+
+Tasks:
+  [x] #1 Connect at startup and set the clock over NTP, checked on the board.
+  [ ] #2 Check the router restart scenario on the board.
 
 Scenario: router restarts
   Given the device is connected

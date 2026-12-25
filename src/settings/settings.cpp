@@ -1,0 +1,327 @@
+#include "settings.h"
+
+#include <cstddef>
+
+#ifdef ARDUINO
+#include <FS.h>
+#include <SD_MMC.h>
+#endif
+
+namespace {
+
+constexpr const char *KEY_WIFI_SSID = "wifi_ssid";
+constexpr const char *KEY_WIFI_PASSWORD = "wifi_password";
+constexpr const char *KEY_DEXCOM_USERNAME = "dexcom_username";
+constexpr const char *KEY_DEXCOM_PASSWORD = "dexcom_password";
+constexpr const char *KEY_DEXCOM_REGION = "dexcom_region";
+constexpr const char *KEY_UNIT = "unit";
+constexpr const char *KEY_URGENT_LOW = "urgent_low";
+constexpr const char *KEY_LOW = "low";
+constexpr const char *KEY_HIGH = "high";
+constexpr const char *KEY_VERY_HIGH = "very_high";
+constexpr const char *KEY_BRIGHTNESS = "brightness";
+
+constexpr const char *KNOWN_KEYS[] = {
+    KEY_WIFI_SSID, KEY_WIFI_PASSWORD, KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
+    KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
+    KEY_BRIGHTNESS,
+};
+constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
+
+// Dexcom's reporting range, in whole mg/dL and in tenths of mmol/L.
+constexpr int MGDL_MIN = 40;
+constexpr int MGDL_MAX = 400;
+constexpr int MMOL_TENTHS_MIN = 22;
+constexpr int MMOL_TENTHS_MAX = 222;
+
+constexpr size_t SSID_MAX = 32;
+constexpr size_t WIFI_PASSWORD_MIN = 8;
+constexpr size_t WIFI_PASSWORD_MAX = 64;
+
+bool isBlank(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+}
+
+std::string trim(const std::string &s) {
+  size_t begin = 0;
+  size_t end = s.size();
+  while (begin < end && isBlank(s[begin])) {
+    ++begin;
+  }
+  while (end > begin && isBlank(s[end - 1])) {
+    --end;
+  }
+  return s.substr(begin, end - begin);
+}
+
+int keyIndex(const std::string &key) {
+  for (size_t i = 0; i < KEY_COUNT; ++i) {
+    if (key == KNOWN_KEYS[i]) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
+}
+
+bool isDigit(char c) {
+  return c >= '0' && c <= '9';
+}
+
+// Whole number of at most 3 digits, for example `70`.
+bool parseMgdl(const std::string &s, int16_t &out) {
+  if (s.empty() || s.size() > 3) {
+    return false;
+  }
+  int value = 0;
+  for (char c : s) {
+    if (!isDigit(c)) {
+      return false;
+    }
+    value = value * 10 + (c - '0');
+  }
+  if (value < MGDL_MIN || value > MGDL_MAX) {
+    return false;
+  }
+  out = static_cast<int16_t>(value);
+  return true;
+}
+
+// One or two digits, optionally followed by a comma or point and one digit, for example `3,9` or `10`.
+bool parseMmolTenths(const std::string &s, int16_t &out) {
+  size_t i = 0;
+  int whole = 0;
+  while (i < s.size() && isDigit(s[i]) && i < 2) {
+    whole = whole * 10 + (s[i] - '0');
+    ++i;
+  }
+  if (i == 0) {
+    return false;
+  }
+  int tenths = 0;
+  if (i < s.size()) {
+    if ((s[i] != ',' && s[i] != '.') || i + 2 != s.size() || !isDigit(s[i + 1])) {
+      return false;
+    }
+    tenths = s[i + 1] - '0';
+  }
+  const int value = whole * 10 + tenths;
+  if (value < MMOL_TENTHS_MIN || value > MMOL_TENTHS_MAX) {
+    return false;
+  }
+  out = static_cast<int16_t>(value);
+  return true;
+}
+
+}  // namespace
+
+Settings::Thresholds Settings::defaultThresholds(GlucoseUnit unit) {
+  if (unit == GlucoseUnit::MmolL) {
+    return {30, 39, 100, 139};
+  }
+  return {54, 70, 180, 250};
+}
+
+SettingsResult Settings::parse(const std::string &text) {
+  SettingsResult result;
+  auto problem = [&result](const std::string &where, const char *reason) {
+    result.problems.push_back({where, reason});
+  };
+
+  // Raw values by key index. Values are kept only here and in the settings, never in problems.
+  std::string values[KEY_COUNT];
+  bool present[KEY_COUNT] = {};
+
+  size_t pos = 0;
+  // A UTF-8 byte order mark, as some Windows editors write it.
+  if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) {
+    pos = 3;
+  }
+  int lineNumber = 0;
+  while (pos <= text.size()) {
+    size_t end = text.find('\n', pos);
+    if (end == std::string::npos) {
+      end = text.size();
+    }
+    const std::string line = trim(text.substr(pos, end - pos));
+    pos = end + 1;
+    ++lineNumber;
+
+    if (line.empty() || line[0] == '#') {
+      continue;
+    }
+    const std::string lineName = "line " + std::to_string(lineNumber);
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) {
+      problem(lineName, "no '=', expected key=value");
+      continue;
+    }
+    const std::string key = trim(line.substr(0, eq));
+    if (key.empty()) {
+      problem(lineName, "no key before '='");
+      continue;
+    }
+    const int index = keyIndex(key);
+    if (index < 0) {
+      problem(key, "unknown key");
+      continue;
+    }
+    if (present[index]) {
+      problem(key, "set more than once");
+      continue;
+    }
+    present[index] = true;
+    values[index] = trim(line.substr(eq + 1));
+  }
+
+  Settings &s = result.settings;
+  auto has = [&](const char *key) { return present[keyIndex(key)]; };
+  auto value = [&](const char *key) -> const std::string & { return values[keyIndex(key)]; };
+
+  for (const char *key : {KEY_WIFI_SSID, KEY_WIFI_PASSWORD, KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD}) {
+    if (!has(key)) {
+      problem(key, "missing");
+    }
+  }
+
+  if (has(KEY_WIFI_SSID)) {
+    s.wifiSsid = value(KEY_WIFI_SSID);
+    if (s.wifiSsid.empty() || s.wifiSsid.size() > SSID_MAX) {
+      problem(KEY_WIFI_SSID, "must be 1 to 32 characters");
+    }
+  }
+  if (has(KEY_WIFI_PASSWORD)) {
+    s.wifiPassword = value(KEY_WIFI_PASSWORD);
+    const size_t n = s.wifiPassword.size();
+    if (n != 0 && (n < WIFI_PASSWORD_MIN || n > WIFI_PASSWORD_MAX)) {
+      problem(KEY_WIFI_PASSWORD, "must be empty or 8 to 64 characters");
+    }
+  }
+  if (has(KEY_DEXCOM_USERNAME)) {
+    s.dexcomUsername = value(KEY_DEXCOM_USERNAME);
+    if (s.dexcomUsername.empty()) {
+      problem(KEY_DEXCOM_USERNAME, "must not be empty");
+    }
+  }
+  if (has(KEY_DEXCOM_PASSWORD)) {
+    s.dexcomPassword = value(KEY_DEXCOM_PASSWORD);
+    if (s.dexcomPassword.empty()) {
+      problem(KEY_DEXCOM_PASSWORD, "must not be empty");
+    }
+  }
+
+  if (has(KEY_DEXCOM_REGION)) {
+    const std::string &v = value(KEY_DEXCOM_REGION);
+    if (v == "us") {
+      s.dexcomRegion = Region::US;
+    } else if (v == "ous") {
+      s.dexcomRegion = Region::OUS;
+    } else if (v == "jp") {
+      s.dexcomRegion = Region::JP;
+    } else {
+      problem(KEY_DEXCOM_REGION, "must be us, ous or jp");
+    }
+  }
+
+  if (has(KEY_BRIGHTNESS)) {
+    const std::string &v = value(KEY_BRIGHTNESS);
+    if (v == "high") {
+      s.brightness = Brightness::High;
+    } else if (v == "medium") {
+      s.brightness = Brightness::Medium;
+    } else if (v == "low") {
+      s.brightness = Brightness::Low;
+    } else {
+      problem(KEY_BRIGHTNESS, "must be high, medium or low");
+    }
+  }
+
+  bool unitKnown = true;
+  if (has(KEY_UNIT)) {
+    const std::string &v = value(KEY_UNIT);
+    if (v == "mgdl") {
+      s.unit = GlucoseUnit::MgDl;
+    } else if (v == "mmol") {
+      s.unit = GlucoseUnit::MmolL;
+    } else {
+      unitKnown = false;
+      problem(KEY_UNIT, "must be mgdl or mmol");
+    }
+  }
+
+  // Thresholds can only be judged once the unit is known.
+  if (unitKnown) {
+    s.thresholds = defaultThresholds(s.unit);
+    const char *keys[] = {KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH};
+    int16_t *targets[] = {&s.thresholds.urgentLow, &s.thresholds.low, &s.thresholds.high,
+                          &s.thresholds.veryHigh};
+    const bool mmol = s.unit == GlucoseUnit::MmolL;
+    bool allValid = true;
+    for (size_t i = 0; i < 4; ++i) {
+      if (!has(keys[i])) {
+        continue;
+      }
+      const bool ok = mmol ? parseMmolTenths(value(keys[i]), *targets[i])
+                           : parseMgdl(value(keys[i]), *targets[i]);
+      if (!ok) {
+        allValid = false;
+        problem(keys[i], mmol ? "must be 2,2 to 22,2 with at most one decimal"
+                              : "must be a whole number from 40 to 400");
+      }
+    }
+    if (allValid) {
+      for (size_t i = 1; i < 4; ++i) {
+        if (*targets[i] <= *targets[i - 1]) {
+          result.problems.push_back({keys[i], std::string("must be above ") + keys[i - 1]});
+        }
+      }
+    }
+  }
+
+  result.status = result.problems.empty() ? SettingsStatus::Ok : SettingsStatus::Invalid;
+  return result;
+}
+
+#ifdef ARDUINO
+
+namespace {
+
+constexpr int PIN_SD_CLK = 2;
+constexpr int PIN_SD_CMD = 1;
+constexpr int PIN_SD_D0 = 3;
+constexpr char SETTINGS_PATH[] = "/dexcom-friend.cfg";
+// A real settings file is a few hundred bytes. A larger file is not read into memory.
+constexpr size_t SETTINGS_MAX_BYTES = 8 * 1024;
+
+SettingsResult withStatus(SettingsStatus status) {
+  SettingsResult result;
+  result.status = status;
+  return result;
+}
+
+}  // namespace
+
+SettingsResult Settings::load() {
+  if (!SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0) || !SD_MMC.begin("/sdcard", true)) {
+    return withStatus(SettingsStatus::NoCard);
+  }
+
+  SettingsResult result;
+  File file = SD_MMC.open(SETTINGS_PATH, FILE_READ);
+  if (!file || file.isDirectory()) {
+    result = withStatus(SettingsStatus::NoFile);
+  } else if (file.size() > SETTINGS_MAX_BYTES) {
+    result = withStatus(SettingsStatus::Invalid);
+    result.problems.push_back({"settings file", "larger than 8 KB"});
+  } else {
+    std::string text(file.size(), '\0');
+    const size_t read = file.read(reinterpret_cast<uint8_t *>(&text[0]), text.size());
+    result = read == text.size() ? parse(text) : withStatus(SettingsStatus::ReadError);
+  }
+  if (file) {
+    file.close();
+  }
+  SD_MMC.end();
+  return result;
+}
+
+#endif
