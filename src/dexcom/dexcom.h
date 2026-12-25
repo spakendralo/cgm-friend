@@ -60,7 +60,7 @@ bool parseTrend(const char *text, GlucoseTrend &trend);
 // Parses `Date(1691455258000-0400)` into epoch milliseconds. The offset is ignored: the milliseconds are UTC.
 bool parseDate(const char *text, int64_t &epochMs);
 
-// Readings asked for with each fetch: enough for the 3-hour graph.
+// Readings asked for with each fetch: enough for the 6-hour graph, whatever window it shows.
 constexpr unsigned READ_COUNT = GlucoseHistory::CAPACITY;
 
 // Parses a glucose read response, newest first, into `history`, which is replaced. Returns false when the format is

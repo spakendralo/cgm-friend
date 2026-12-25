@@ -75,14 +75,14 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
 
-- **FR-8 - MUST:** In the half of the screen next to the value (`FR-9`), a graph shows the readings of the last 3 hours as dots at their own times, with
-  the newest as a hollow ring. Its background is tinted by band, lines mark the low and high thresholds with their
+- **FR-8 - MUST:** In the half of the screen next to the value (`FR-9`), a graph shows the readings of the chosen time
+  window, the last 1, 3 or 6 hours (`FR-10`), as dots at their own times, with the newest as a hollow ring. Its background is tinted by band, lines mark the low and high thresholds with their
   values, and its vertical scale is fixed from 40 mg/dL (2,2 mmol/L), the lowest value Dexcom reports, up to the very
   high threshold; a reading above it is drawn at the top edge.
     - **Source:** owner instruction, 2026-12-25 (modelled on the Dexcom watch app; 3-hour window, tinted zones, white
-      dots; fixed scale from 40 mg/dL to the very high threshold)
+      dots; fixed scale from 40 mg/dL to the very high threshold); ISSUE-14 (1-hour and 6-hour windows)
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/glucose/glucose.sdd
-    - **Verified by:** `AC-10`
+    - **Verified by:** `AC-10`, `AC-12`
 
 - **FR-9 - MUST:** The glucose screen is split into two halves of equal height, one with the value, trend, age and
   status, the other with the graph. The halves swap places every hour. Every screen, including status screens, also
@@ -91,6 +91,15 @@ below describes the target state.
       band zones never stay on the same rows, hourly swap, 1 px per minute drift, drift on status screens)
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-11`
+
+- **FR-10 - MUST:** A horizontal swipe switches the graph window: to the left to the next longer one, to the right to
+  the next shorter one, in the order 1, 3, 6 hours, stopping at both ends. A swipe never changes the brightness, and a
+  swipe while the display is off only turns it back on, like a tap (`FR-7`). The device starts with 3 hours after
+  every power-up and does not remember the chosen window.
+    - **Source:** ISSUE-14; owner decisions, 2026-12-26 (left is longer, no wrap-around, always start at 3 hours, taps
+      judged when the finger lifts)
+    - **Realized by:** SpecDD /src/display/display.sdd
+    - **Verified by:** `AC-12`
 
 ## Quality Requirements
 
@@ -200,6 +209,17 @@ over NTP (`DEC-7`).
     - **Consequences:** The graph is a little shorter than before, and the status line moves from the bottom of the
       screen into the value half. The layout jumps once an hour. All content keeps at least 4 px from the panel edges.
     - **Source:** owner decisions, 2026-12-25
+- **DEC-10 - Detect swipes from touch coordinates and judge every touch when it lifts**
+    - **Context:** A tap steps the brightness (`FR-7`) and a swipe switches the graph window (`FR-10`), so the two must
+      be told apart. The CST820 has a gesture register, but SensorLib 0.5.2 does not expose it.
+    - **Decision:** The firmware records where a touch starts and where it was last seen, and decides when the finger
+      lifts: at least 60 px horizontal movement, more than the vertical movement, is a swipe; anything else is a tap.
+    - **Alternatives:** Reading the chip's gesture register directly, which bypasses the driver and has not been tried
+      on this board; acting on a tap at touch-down, which would also step the brightness at the start of every swipe.
+    - **Consequences:** A tap takes effect on lift instead of touch-down. Swipe detection builds and is tested on the
+      host. The 60 px threshold still needs checking on the board.
+    - **Source:** ISSUE-14; owner decision, 2026-12-26 (taps judged on lift); SensorLib 0.5.2 `TouchDrvCST816` reads
+      only the point count and coordinates
 
 ## SpecDD Realization
 
@@ -225,9 +245,12 @@ over NTP (`DEC-7`).
   keep appearing and no manual restart is needed.
 - **AC-9:** A search of the source, repository and serial output finds no password, and the screen never shows one.
 - **AC-10:** After 3 hours of normal operation the graph shows about 36 dots matching the Dexcom app's 3-hour graph, and
-  a reading missed during a Wi-Fi outage reappears after the next successful fetch.
+  a reading missed during a Wi-Fi outage reappears after the next successful fetch. After 6 hours, the 6-hour window
+  shows about 72 dots.
 - **AC-11:** Over two hours of operation, the value half and the graph half swap places after each hour, and the
   picture moves 1 px at a time without any content being cut off at the panel edges.
+- **AC-12:** After power-up the graph is labelled `3H`. Swiping left shows `6H`, a further left swipe changes nothing,
+  and swiping right twice shows `3H` then `1H`. None of these swipes changes the brightness, and a tap still steps it.
 
 ## Risks
 

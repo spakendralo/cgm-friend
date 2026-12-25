@@ -38,7 +38,7 @@ struct GlucoseReading {
 
 // The newest readings, oldest first and newest last, at most one per timestamp.
 struct GlucoseHistory {
-  static constexpr size_t CAPACITY = 36;  // 3 hours at one reading every 5 minutes
+  static constexpr size_t CAPACITY = 72;  // 6 hours at one reading every 5 minutes
 
   GlucoseReading readings[CAPACITY];
   size_t count = 0;

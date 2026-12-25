@@ -95,6 +95,7 @@ namespace {
 
 constexpr int64_t NOW = 1700000000000LL;
 constexpr int64_t MINUTE = 60000;
+constexpr int64_t THREE_HOURS = 180 * MINUTE;
 
 GlucoseReading readingAt(uint16_t mgdl, int64_t minutesAgo) {
   GlucoseReading r;
@@ -143,7 +144,7 @@ void test_graph_places_dots_by_their_own_time() {
   int16_t widestGap = 0;
   for (size_t i = 0; i < h.count; ++i) {
     int16_t x;
-    TEST_ASSERT_TRUE(display::graphX(h.readings[i].timestampMs, NOW, width, x));
+    TEST_ASSERT_TRUE(display::graphX(h.readings[i].timestampMs, NOW, THREE_HOURS, width, x));
     if (previous >= 0 && x - previous > widestGap) {
       widestGap = x - previous;
     }
@@ -154,15 +155,122 @@ void test_graph_places_dots_by_their_own_time() {
 }
 
 void test_graph_x_window_edges() {
-  int16_t x;
-  TEST_ASSERT_TRUE(display::graphX(NOW - display::GRAPH_WINDOW_MS, NOW, 100, x));
-  TEST_ASSERT_EQUAL(0, x);
-  TEST_ASSERT_TRUE(display::graphX(NOW - display::GRAPH_WINDOW_MS / 2, NOW, 101, x));
-  TEST_ASSERT_EQUAL(50, x);
-  TEST_ASSERT_FALSE(display::graphX(NOW - display::GRAPH_WINDOW_MS - 1, NOW, 100, x));
-  TEST_ASSERT_TRUE(display::graphX(NOW + MINUTE, NOW, 100, x));  // small clock difference: placed at now
-  TEST_ASSERT_EQUAL(99, x);
-  TEST_ASSERT_FALSE(display::graphX(NOW + 60 * MINUTE, NOW, 100, x));
+  for (size_t w = 0; w < display::GRAPH_WINDOW_COUNT; ++w) {
+    const int64_t windowMs = display::graphWindowMs(w);
+    int16_t x;
+    TEST_ASSERT_TRUE(display::graphX(NOW - windowMs, NOW, windowMs, 100, x));
+    TEST_ASSERT_EQUAL(0, x);
+    TEST_ASSERT_TRUE(display::graphX(NOW - windowMs / 2, NOW, windowMs, 101, x));
+    TEST_ASSERT_EQUAL(50, x);
+    TEST_ASSERT_FALSE(display::graphX(NOW - windowMs - 1, NOW, windowMs, 100, x));
+    TEST_ASSERT_TRUE(display::graphX(NOW + MINUTE, NOW, windowMs, 100, x));  // small clock difference: placed at now
+    TEST_ASSERT_EQUAL(99, x);
+    TEST_ASSERT_FALSE(display::graphX(NOW + 60 * MINUTE, NOW, windowMs, 100, x));
+  }
+}
+
+void test_graph_windows() {
+  TEST_ASSERT_EQUAL(3, display::GRAPH_WINDOW_COUNT);
+  TEST_ASSERT_EQUAL_STRING("3H", display::graphWindowLabel(display::GRAPH_WINDOW_START).c_str());
+  TEST_ASSERT_EQUAL_STRING("1H", display::graphWindowLabel(0).c_str());
+  TEST_ASSERT_EQUAL_STRING("6H", display::graphWindowLabel(2).c_str());
+  TEST_ASSERT_EQUAL_INT64(60 * MINUTE, display::graphWindowMs(0));
+  TEST_ASSERT_EQUAL_INT64(180 * MINUTE, display::graphWindowMs(1));
+  TEST_ASSERT_EQUAL_INT64(360 * MINUTE, display::graphWindowMs(2));
+  TEST_ASSERT_EQUAL_INT16(4, display::graphDotRadius(0));
+  TEST_ASSERT_EQUAL_INT16(3, display::graphDotRadius(1));
+  TEST_ASSERT_EQUAL_INT16(2, display::graphDotRadius(2));
+  // A full history covers the 6-hour window.
+  TEST_ASSERT_EQUAL(72, GlucoseHistory::CAPACITY);
+}
+
+// Scenario: window limits which readings are drawn
+void test_window_limits_which_readings_are_drawn() {
+  const int64_t ages[] = {30, 120, 300};
+  const size_t expected[] = {1, 2, 3};  // readings drawn at 1, 3 and 6 hours
+  for (size_t w = 0; w < display::GRAPH_WINDOW_COUNT; ++w) {
+    size_t drawn = 0;
+    for (int64_t minutesAgo : ages) {
+      int16_t x;
+      if (display::graphX(readingAt(120, minutesAgo).timestampMs, NOW, display::graphWindowMs(w), 300, x)) {
+        ++drawn;
+      }
+    }
+    TEST_ASSERT_EQUAL(expected[w], drawn);
+  }
+}
+
+// Scenario: graph with a missing reading, in the 1-hour and 6-hour windows
+void test_dot_positions_in_each_window() {
+  // In a graph 721 px wide, 5 minutes is 60 px at 1 hour, 20 px at 3 hours and 10 px at 6 hours.
+  const int16_t width = 721;
+  const int16_t step[] = {60, 20, 10};
+  for (size_t w = 0; w < display::GRAPH_WINDOW_COUNT; ++w) {
+    const int64_t windowMs = display::graphWindowMs(w);
+    int16_t newest, previous, missingGapStart, missingGapEnd;
+    TEST_ASSERT_TRUE(display::graphX(readingAt(120, 0).timestampMs, NOW, windowMs, width, newest));
+    TEST_ASSERT_EQUAL(width - 1, newest);
+    TEST_ASSERT_TRUE(display::graphX(readingAt(120, 5).timestampMs, NOW, windowMs, width, previous));
+    TEST_ASSERT_EQUAL(step[w], newest - previous);
+    // The readings 15 and 25 minutes ago, either side of a missing one, are two steps apart.
+    TEST_ASSERT_TRUE(display::graphX(readingAt(120, 25).timestampMs, NOW, windowMs, width, missingGapStart));
+    TEST_ASSERT_TRUE(display::graphX(readingAt(120, 15).timestampMs, NOW, windowMs, width, missingGapEnd));
+    TEST_ASSERT_EQUAL(2 * step[w], missingGapEnd - missingGapStart);
+  }
+}
+
+// Swipes and taps
+void test_classify_touch() {
+  // Scenario: swipe to a longer window
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::SwipeLeft),
+                    static_cast<int>(display::classifyTouch(200, 100, 120, 110)));
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::SwipeRight),
+                    static_cast<int>(display::classifyTouch(100, 100, 160, 100)));
+  // Scenario: short movement is a tap
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::Tap), static_cast<int>(display::classifyTouch(200, 100, 170, 100)));
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::Tap), static_cast<int>(display::classifyTouch(200, 100, 141, 100)));
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::Tap), static_cast<int>(display::classifyTouch(50, 50, 50, 50)));
+  // Mostly vertical: a tap, even when long.
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::Tap), static_cast<int>(display::classifyTouch(100, 100, 30, 200)));
+  TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::Tap), static_cast<int>(display::classifyTouch(100, 100, 30, 170)));
+}
+
+void test_swipes_step_the_window_and_stop_at_the_ends() {
+  const size_t high = 0;
+  size_t w = display::GRAPH_WINDOW_START;
+  // Scenario: swipe to a longer window
+  display::TouchOutcome o = display::applyTouch(display::Touch::SwipeLeft, high, w);
+  TEST_ASSERT_EQUAL(2, o.window);
+  TEST_ASSERT_EQUAL(high, o.brightness);
+  // Scenario: swipe beyond the longest window
+  o = display::applyTouch(display::Touch::SwipeLeft, high, o.window);
+  TEST_ASSERT_EQUAL(2, o.window);
+  o = display::applyTouch(display::Touch::SwipeRight, high, o.window);
+  TEST_ASSERT_EQUAL(1, o.window);
+  o = display::applyTouch(display::Touch::SwipeRight, high, o.window);
+  TEST_ASSERT_EQUAL(0, o.window);
+  o = display::applyTouch(display::Touch::SwipeRight, high, o.window);
+  TEST_ASSERT_EQUAL(0, o.window);
+  TEST_ASSERT_EQUAL(high, o.brightness);
+}
+
+void test_taps_step_the_brightness_only() {
+  // Scenario: short movement is a tap
+  const display::TouchOutcome o = display::applyTouch(display::Touch::Tap, 0, display::GRAPH_WINDOW_START);
+  TEST_ASSERT_EQUAL(128, display::BRIGHTNESS_LEVELS[o.brightness]);
+  TEST_ASSERT_EQUAL(display::GRAPH_WINDOW_START, o.window);
+}
+
+// Scenario: swipe while the display is off
+void test_any_touch_turns_the_display_on_at_high() {
+  const size_t off = display::BRIGHTNESS_COUNT - 1;
+  TEST_ASSERT_EQUAL(0, display::BRIGHTNESS_LEVELS[off]);
+  const display::Touch touches[] = {display::Touch::Tap, display::Touch::SwipeLeft, display::Touch::SwipeRight};
+  for (display::Touch t : touches) {
+    const display::TouchOutcome o = display::applyTouch(t, off, display::GRAPH_WINDOW_START);
+    TEST_ASSERT_EQUAL(255, display::BRIGHTNESS_LEVELS[o.brightness]);
+    TEST_ASSERT_EQUAL(display::GRAPH_WINDOW_START, o.window);
+  }
 }
 
 void test_graph_y_maps_top_to_zero_and_clamps() {
@@ -223,6 +331,13 @@ int main() {
   RUN_TEST(test_graph_places_extreme_readings_at_the_edges);
   RUN_TEST(test_graph_places_dots_by_their_own_time);
   RUN_TEST(test_graph_x_window_edges);
+  RUN_TEST(test_graph_windows);
+  RUN_TEST(test_window_limits_which_readings_are_drawn);
+  RUN_TEST(test_dot_positions_in_each_window);
+  RUN_TEST(test_classify_touch);
+  RUN_TEST(test_swipes_step_the_window_and_stop_at_the_ends);
+  RUN_TEST(test_taps_step_the_brightness_only);
+  RUN_TEST(test_any_touch_turns_the_display_on_at_high);
   RUN_TEST(test_graph_y_maps_top_to_zero_and_clamps);
   RUN_TEST(test_halves_swap_every_hour);
   RUN_TEST(test_drift_path);

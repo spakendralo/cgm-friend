@@ -36,7 +36,36 @@ size_t brightnessStart(Settings::Brightness brightness);
 // The next step of the cycle high, medium, low, off; after off it starts again at high.
 size_t nextBrightness(size_t index);
 
-constexpr int64_t GRAPH_WINDOW_MS = 3LL * 60 * 60 * 1000;
+// The graph's time windows, shortest first. Swipes step through them and stop at both ends.
+constexpr uint8_t GRAPH_HOURS[] = {1, 3, 6};
+constexpr size_t GRAPH_WINDOW_COUNT = sizeof(GRAPH_HOURS);
+constexpr size_t GRAPH_WINDOW_START = 1;  // 3 hours after every startup
+
+int64_t graphWindowMs(size_t window);
+
+// `1H`, `3H` or `6H`.
+std::string graphWindowLabel(size_t window);
+
+// Radius of a reading's dot: smaller in longer windows, where the dots are closer together.
+int16_t graphDotRadius(size_t window);
+
+// A touch, judged when the finger lifts.
+enum class Touch { Tap, SwipeLeft, SwipeRight };
+
+// A swipe moved at least this far horizontally, and further horizontally than vertically.
+constexpr int16_t SWIPE_MIN_PX = 60;
+
+// Classifies a touch from where it started and where it was last seen before the finger lifted.
+Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY);
+
+struct TouchOutcome {
+  size_t brightness;
+  size_t window;
+};
+
+// While the display is off, any touch turns it on at high and changes nothing else. Otherwise a tap steps the
+// brightness, a swipe left steps to the next longer window and a swipe right to the next shorter one.
+TouchOutcome applyTouch(Touch touch, size_t brightness, size_t window);
 
 // The vertical range of the graph, in the unit as drawn: whole mg/dL or tenths of mmol/L.
 struct GraphScale {
@@ -51,9 +80,10 @@ constexpr int16_t DEXCOM_MIN_MGDL = 40;
 // threshold, which is already in `unit`.
 GraphScale graphScale(GlucoseUnit unit, const Settings::Thresholds &thresholds);
 
-// Horizontal position of a reading in a graph `width` pixels wide: 0 is 3 hours ago, `width - 1` is now.
-// Returns false for a reading outside the window. A reading slightly in the future is placed at now.
-bool graphX(int64_t timestampMs, int64_t nowMs, int16_t width, int16_t &x);
+// Horizontal position of a reading in a graph `width` pixels wide showing the last `windowMs`: 0 is the start of the
+// window, `width - 1` is now. Returns false for a reading outside the window. A reading slightly in the future is
+// placed at now.
+bool graphX(int64_t timestampMs, int64_t nowMs, int64_t windowMs, int16_t width, int16_t &x);
 
 // Vertical position of a value in a graph `height` pixels high: 0 is the top of the scale, `height - 1` the bottom.
 // Values outside the scale are clamped to its edges.
@@ -104,7 +134,7 @@ struct StatusLine {
 class Arduino_Canvas;
 class Arduino_CO5300;
 
-// Draws the glucose screen and status screens, and steps the brightness on each tap.
+// Draws the glucose screen and status screens. A tap steps the brightness and a swipe switches the graph window.
 class GlucoseScreen {
  public:
   // Starts the panel, the PSRAM frame buffer and touch. Wire must already run on the touch I2C pins.
@@ -116,7 +146,7 @@ class GlucoseScreen {
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
 
-  // Call from the main loop: reads touch and steps the brightness on each new tap.
+  // Call from the main loop: drifts the picture and handles taps and swipes.
   void poll();
 
  private:
@@ -128,6 +158,7 @@ class GlucoseScreen {
   void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
   void drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, uint16_t color);
   void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
+  void handleTouch(display::Touch t);
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
   int16_t textWidth(const std::string &text, const uint8_t *font);
   void setBrightnessIndex(size_t index);
@@ -137,6 +168,13 @@ class GlucoseScreen {
   bool ready_ = false;
   bool touchReady_ = false;
   bool wasPressed_ = false;
+  int16_t touchStartX_ = 0;  // where the current touch started
+  int16_t touchStartY_ = 0;
+  int16_t touchLastX_ = 0;  // where it was last seen
+  int16_t touchLastY_ = 0;
+  size_t window_ = display::GRAPH_WINDOW_START;
+  bool hasState_ = false;
+  GlucoseScreenState state_;  // the last glucose screen shown, redrawn when the window changes
   uint32_t lastTouchPollMs_ = 0;
   size_t brightnessIndex_ = 2;  // low
   GlucoseUnit unit_ = GlucoseUnit::MgDl;

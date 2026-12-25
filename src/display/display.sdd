@@ -33,14 +33,16 @@ Must:
     and each step changes one axis by 1 px.
   At every drift offset, all drawn content stays inside the panel.
   The swap and drift continue correctly when `millis()` wraps around.
-  The graph shows the readings of the last 3 hours from @GlucoseHistory as white dots, placed by their own timestamps
-    on a time axis that ends at the current time. Dots are not joined, so missing readings leave a visible gap.
-  The newest reading is drawn as a hollow ring instead of a filled dot.
+  The graph shows the readings of the chosen time window, the last 1, 3 or 6 hours, from @GlucoseHistory as white
+    dots, placed by their own timestamps on a time axis that ends at the current time. Dots are not joined, so missing
+    readings leave a visible gap.
+  Dots are smaller in longer windows: radius 4 px at 1 hour, 3 px at 3 hours and 2 px at 6 hours.
+  The newest reading is drawn as a hollow ring instead of a filled dot, the same size in every window.
   The graph background is divided into zones, one per band, each tinted with a dark shade of that band's colour.
   Lines are drawn at the `low` and `high` thresholds, each labelled at the right edge with its value in the chosen
     unit and number format.
-  The time window is labelled `3H` in the top left corner of the graph.
-  The vertical scale is fixed and never resizes with the readings: its bottom is 40 mg/dL (2,2 mmol/L), the lowest
+  The time window is labelled `1H`, `3H` or `6H` in the top left corner of the graph.
+  The vertical scale is fixed and never resizes with the readings or the window: its bottom is 40 mg/dL (2,2 mmol/L), the lowest
     value Dexcom reports, and its top is the `very_high` threshold.
   Nothing above `very_high` is shown: a reading above it is drawn at the top edge of the graph.
   Each screen update appears at once, without visible partial drawing. The frame buffer is in PSRAM.
@@ -57,11 +59,19 @@ Must:
     for the time.
   The current connection state is shown: Wi-Fi, login or Dexcom error, with its reason.
   When requests succeed but Dexcom has no newer reading, the screen says so.
+  A touch is judged when the finger lifts. It is a swipe when, between touch-down and lift, it moved at least 60 px
+    horizontally and further horizontally than vertically. Every other touch is a tap.
   Each tap steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
-  A tap while the display is off starts the cycle again at high.
+  A tap or swipe while the display is off turns it on at high and changes nothing else.
+  While the display is on, a swipe to the left steps the window to the next longer one and a swipe to the right to the
+    next shorter one, in the order 1, 3, 6 hours. A swipe beyond 1 or 6 hours changes nothing. A swipe never changes
+    the brightness.
+  After startup the window is 3 hours. The chosen window is not stored and lasts until the next restart.
+  A changed window is drawn at once, without waiting for the next reading.
   After startup the brightness is the level from @Settings.
-  Band choice, value formatting, age text, the stale rule, the brightness cycle, the graph's vertical scale and dot
-    positions, the drift path and the half swap build and run on the host, without display or touch code.
+  Band choice, value formatting, age text, the stale rule, the brightness cycle, telling a swipe from a tap, the window
+    steps, the graph's vertical scale and dot positions in each window, the drift path and the half swap build and run
+    on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -86,10 +96,13 @@ Tasks:
   [x] #4 Which touch library should drive the CST820? SensorLib 0.5.2, `TouchDrvCST.hpp`.
   [ ] #5 Draw the 3-hour graph.
   [ ] #6 Swap the halves hourly and drift every screen to spread AMOLED wear.
+  [x] #7 Switch the graph window between 1, 3 and 6 hours by swiping, and judge taps on lift.
+  [x] #8 Check on the board that swipes and taps are told apart reliably.
 
 Done when:
-  Band choice, value formatting, age text, the stale rule, the brightness cycle, the graph's vertical scale and dot
-    positions, the drift path and the half swap are covered by native tests that pass with `pio test -e native`.
+  Band choice, value formatting, age text, the stale rule, the brightness cycle, telling a swipe from a tap, the window
+    steps, the graph's vertical scale and dot positions in each window, the drift path and the half swap are covered by
+    native tests that pass with `pio test -e native`.
 
 Scenario: stale reading
   Given the last reading is 16 minutes old
@@ -116,6 +129,35 @@ Scenario: graph scale does not resize for extreme readings
   When the screen updates
   Then the graph's vertical scale still runs from 40 to 250 mg/dL
   And the 40 dot is at the bottom of the graph and the 400 dot at the top edge
+
+Scenario: swipe to a longer window
+  Given the display is on and the graph shows 3 hours
+  When a touch moves 80 px to the left and 10 px down before it lifts
+  Then the graph shows 6 hours and is labelled `6H`
+  And the brightness is unchanged
+
+Scenario: swipe beyond the longest window
+  Given the graph shows 6 hours
+  When the person swipes to the left
+  Then the graph still shows 6 hours
+
+Scenario: short movement is a tap
+  Given the display is on at high brightness and the graph shows 3 hours
+  When a touch moves 30 px to the left before it lifts
+  Then the brightness steps to medium when the finger lifts
+  And the graph still shows 3 hours
+
+Scenario: swipe while the display is off
+  Given the display is off and the graph shows 3 hours
+  When the person swipes to the left
+  Then the display turns on at high
+  And the graph still shows 3 hours
+
+Scenario: window limits which readings are drawn
+  Given readings 30 minutes, 2 hours and 5 hours ago
+  When the graph shows 1 hour, only the 30-minute reading is drawn
+  And when it shows 3 hours, the 30-minute and 2-hour readings are drawn
+  And when it shows 6 hours, all three readings are drawn
 
 Scenario: low value
   Given the low threshold is 70 mg/dL

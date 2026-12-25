@@ -61,13 +61,49 @@ size_t nextBrightness(size_t index) {
   return (index + 1) % BRIGHTNESS_COUNT;
 }
 
+int64_t graphWindowMs(size_t window) {
+  return static_cast<int64_t>(GRAPH_HOURS[window]) * 60 * 60 * 1000;
+}
+
+std::string graphWindowLabel(size_t window) {
+  return std::to_string(GRAPH_HOURS[window]) + "H";
+}
+
+int16_t graphDotRadius(size_t window) {
+  constexpr int16_t RADIUS[GRAPH_WINDOW_COUNT] = {4, 3, 2};
+  return RADIUS[window];
+}
+
+Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY) {
+  const int dx = endX - startX;
+  const int dy = endY - startY;
+  const int ax = dx < 0 ? -dx : dx;
+  const int ay = dy < 0 ? -dy : dy;
+  if (ax >= SWIPE_MIN_PX && ax > ay) {
+    return dx < 0 ? Touch::SwipeLeft : Touch::SwipeRight;
+  }
+  return Touch::Tap;
+}
+
+TouchOutcome applyTouch(Touch touch, size_t brightness, size_t window) {
+  if (BRIGHTNESS_LEVELS[brightness] == 0) {
+    return {0, window};  // off: on at high
+  }
+  switch (touch) {
+    case Touch::Tap: return {nextBrightness(brightness), window};
+    case Touch::SwipeLeft: return {brightness, window + 1 < GRAPH_WINDOW_COUNT ? window + 1 : window};
+    case Touch::SwipeRight: return {brightness, window > 0 ? window - 1 : window};
+  }
+  return {brightness, window};
+}
+
 namespace {
 
 // A reading this far in the future is taken as a small clock difference and placed at now.
 constexpr int64_t FUTURE_TOLERANCE_MS = 5LL * 60 * 1000;
 
-bool inWindow(int64_t timestampMs, int64_t nowMs) {
-  return timestampMs >= nowMs - GRAPH_WINDOW_MS && timestampMs <= nowMs + FUTURE_TOLERANCE_MS;
+bool inWindow(int64_t timestampMs, int64_t nowMs, int64_t windowMs) {
+  return timestampMs >= nowMs - windowMs && timestampMs <= nowMs + FUTURE_TOLERANCE_MS;
 }
 
 }  // namespace
@@ -81,12 +117,12 @@ GraphScale graphScale(GlucoseUnit unit, const Settings::Thresholds &thresholds) 
   return scale;
 }
 
-bool graphX(int64_t timestampMs, int64_t nowMs, int16_t width, int16_t &x) {
-  if (!inWindow(timestampMs, nowMs) || width < 2) {
+bool graphX(int64_t timestampMs, int64_t nowMs, int64_t windowMs, int16_t width, int16_t &x) {
+  if (windowMs <= 0 || !inWindow(timestampMs, nowMs, windowMs) || width < 2) {
     return false;
   }
-  const int64_t sinceStart = (timestampMs > nowMs ? nowMs : timestampMs) - (nowMs - GRAPH_WINDOW_MS);
-  x = static_cast<int16_t>((sinceStart * (width - 1) + GRAPH_WINDOW_MS / 2) / GRAPH_WINDOW_MS);
+  const int64_t sinceStart = (timestampMs > nowMs ? nowMs : timestampMs) - (nowMs - windowMs);
+  x = static_cast<int16_t>((sinceStart * (width - 1) + windowMs / 2) / windowMs);
   return true;
 }
 
@@ -199,8 +235,7 @@ constexpr size_t STATUS_LINES = 3;         // the tallest stack is 206 px, which
 constexpr int16_t GRAPH_PAD = 10;
 constexpr int16_t GRAPH_SIDE = 8;          // the graph is wider than the text margins
 constexpr int16_t GRAPH_LABEL_GAP = 4;     // between the graph and its threshold labels
-constexpr int16_t DOT_RADIUS = 3;
-constexpr int16_t RING_RADIUS = 5;
+constexpr int16_t RING_RADIUS = 5;  // the newest reading, the same in every window
 constexpr int16_t DOT_INSET = RING_RADIUS + 1;  // keeps every dot and the ring inside the graph
 
 constexpr uint16_t COLOR_BLACK = RGB565_BLACK;
@@ -401,11 +436,35 @@ void GlucoseScreen::poll() {
     return;
   }
   lastTouchPollMs_ = millis();
-  const bool pressed = touch.getTouchPoints().hasPoints();
-  if (pressed && !wasPressed_) {
-    setBrightnessIndex(display::nextBrightness(brightnessIndex_));
+  // A touch is judged when the finger lifts, so the start of a swipe is not taken for a tap.
+  const TouchPoints &points = touch.getTouchPoints();
+  const bool pressed = points.hasPoints();
+  if (pressed) {
+    const TouchPoint &p = points.getPoint(0);
+    touchLastX_ = static_cast<int16_t>(p.x);
+    touchLastY_ = static_cast<int16_t>(p.y);
+    if (!wasPressed_) {
+      touchStartX_ = touchLastX_;
+      touchStartY_ = touchLastY_;
+    }
+  } else if (wasPressed_) {
+    handleTouch(display::classifyTouch(touchStartX_, touchStartY_, touchLastX_, touchLastY_));
   }
   wasPressed_ = pressed;
+}
+
+void GlucoseScreen::handleTouch(display::Touch t) {
+  const display::TouchOutcome outcome = display::applyTouch(t, brightnessIndex_, window_);
+  if (outcome.brightness != brightnessIndex_) {
+    setBrightnessIndex(outcome.brightness);
+  }
+  if (outcome.window != window_) {
+    window_ = outcome.window;
+    // Draw the new window at once instead of waiting for the main loop's next update.
+    if (hasState_ && shownKey_.rfind("reading|", 0) == 0) {
+      showReading(state_);
+    }
+  }
 }
 
 int16_t GlucoseScreen::textWidth(const std::string &text, const uint8_t *font) {
@@ -541,14 +600,16 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
   canvas_->setFont(FONT_SMALL);
   canvas_->setTextColor(COLOR_MUTED);
   canvas_->setCursor(left + 6, top + 18);
-  canvas_->print("3H");
+  canvas_->print(display::graphWindowLabel(window_).c_str());
 
   // One dot per reading at its own time; nothing joins them, so a missing reading leaves a gap.
+  const int64_t windowMs = display::graphWindowMs(window_);
+  const int16_t dotRadius = display::graphDotRadius(window_);
   const int16_t dotsWidth = width - 2 * DOT_INSET;
   for (size_t i = 0; i < history.count; ++i) {
     const GlucoseReading &r = history.readings[i];
     int16_t x;
-    if (!display::graphX(r.timestampMs, nowMs, dotsWidth, x)) {
+    if (!display::graphX(r.timestampMs, nowMs, windowMs, dotsWidth, x)) {
       continue;
     }
     x += left + DOT_INSET;
@@ -557,7 +618,7 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
       canvas_->drawCircle(x, y, RING_RADIUS, COLOR_WHITE);
       canvas_->drawCircle(x, y, RING_RADIUS - 1, COLOR_WHITE);
     } else {
-      canvas_->fillCircle(x, y, DOT_RADIUS, COLOR_WHITE);
+      canvas_->fillCircle(x, y, dotRadius, COLOR_WHITE);
     }
   }
 }
@@ -610,6 +671,8 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   if (!ready_) {
     return;
   }
+  state_ = state;
+  hasState_ = true;
   updateClock();
   const bool graphOnTop = display::graphOnTop(minute_);
   // Decide what to show first, so an unchanged screen is not redrawn.
@@ -649,7 +712,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
                     (state.problemIsFatal ? "!" : "") + (graphOnTop ? "|graph-on-top" : "");
   if (graph) {
     // Dots move left as time passes, so the graph is redrawn each minute and whenever the readings change.
-    key += "|graph|" + std::to_string(state.nowMs / 60000) + "|" + std::to_string(state.history.count) + "|" +
+    key += "|graph|" + std::to_string(window_) + "|" + std::to_string(state.nowMs / 60000) + "|" + std::to_string(state.history.count) + "|" +
            std::to_string(state.history.readings[0].timestampMs) + "|" +
            std::to_string(state.history.newest().timestampMs);
   }

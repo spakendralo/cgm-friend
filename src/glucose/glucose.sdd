@@ -18,7 +18,7 @@ Must:
     `FortyFiveDown`, `SingleDown`, `DoubleDown`, `NotComputable` and `RateOutOfRange`.
   Conversion to mmol/L uses `mg/dL / 18.0` and is rounded to one decimal place.
   The age of a reading is computed from its timestamp, not from when it was fetched.
-  @GlucoseHistory holds up to 36 readings, enough for 3 hours at one reading every 5 minutes, ordered by timestamp
+  @GlucoseHistory holds up to 72 readings, enough for 6 hours at one reading every 5 minutes, ordered by timestamp
     with the newest last and no two readings with the same timestamp.
 
 Must not:

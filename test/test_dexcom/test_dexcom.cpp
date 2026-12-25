@@ -55,7 +55,7 @@ void test_request_bodies_escape_values() {
 void test_paths() {
   TEST_ASSERT_EQUAL_STRING("General/AuthenticatePublisherAccount", dexcom::authenticatePath().c_str());
   TEST_ASSERT_EQUAL_STRING("General/LoginPublisherAccountById", dexcom::loginPath().c_str());
-  TEST_ASSERT_EQUAL_STRING("Publisher/ReadPublisherLatestGlucoseValues?sessionId=abc&minutes=1440&maxCount=36",
+  TEST_ASSERT_EQUAL_STRING("Publisher/ReadPublisherLatestGlucoseValues?sessionId=abc&minutes=1440&maxCount=72",
                            dexcom::readPath("abc").c_str());
 }
 
