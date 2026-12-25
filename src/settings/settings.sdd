@@ -8,8 +8,9 @@ Owns:
 
 Must:
   Settings include: Wi-Fi network and password, Dexcom username and password, Dexcom region, unit,
-    low and high thresholds, and brightness.
-  Settings are stored in the ESP32's non-volatile storage and survive reboots and firmware updates.
+    urgent low, low, high and very high thresholds, and brightness.
+  Settings are stored on the microSD card and survive reboots and firmware updates.
+  A missing or unreadable card is reported on the screen.
   Settings can be changed on the device without a computer or re-flashing.
   A device with no stored settings starts the setup flow automatically.
   There is a way to clear all settings and start setup again.
@@ -28,5 +29,7 @@ Tasks:
 
 Example:
   default unit: `mg/dL`
-  default low threshold: `70`
-  default high threshold: `180`
+  default urgent low threshold: `54` mg/dL
+  default low threshold: `70` mg/dL
+  default high threshold: `180` mg/dL
+  default very high threshold: `250` mg/dL

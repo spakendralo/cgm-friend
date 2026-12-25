@@ -8,7 +8,8 @@ over Wi-Fi.
 ## Basis of This Draft
 
 The owner chose the board, Dexcom Share, the IDE and a separately built version of this kind of device. Claude proposed
-the remaining behavior and numbers. Proposed items carry `ASSUMPTION` in their source and need the owner's confirmation.
+the remaining behavior and numbers. The owner reviewed every proposed item on 2026-12-25; each cites that review in its
+source.
 
 ## Scope
 
@@ -28,7 +29,7 @@ below describes the target state.
 - `glucose-viewing#BR-1`: the glucose screen shows value, trend and age.
 - `glucose-viewing#BR-2`: the device applies the staleness limit in `FR-4`.
 - `glucose-viewing#BR-3`: connection and login failures reach the screen as readable messages.
-- `glucose-viewing#BR-4`: the unit is a stored setting and is drawn with the value.
+- `glucose-viewing#BR-4`: the unit is a stored setting; the value's number format identifies it, without a unit label.
 - `glucose-viewing#CON-1`: first-time setup includes the notice.
 - `glucose-viewing#CON-2`: the device connects only to the configured Dexcom region, without a server in between.
 
@@ -36,42 +37,47 @@ below describes the target state.
 
 - **FR-1 - MUST:** The device logs in to Dexcom Share with the publisher account in a configurable region: US, outside
   US or Japan.
-    - **Source:** user instruction, 2026-12-18 (Dexcom Share); ASSUMPTION: login and region handling follow pydexcom
+    - **Source:** user instruction, 2026-12-18 (Dexcom Share); owner confirmation, 2026-12-25 (publisher account; login and region handling follow pydexcom)
     - **Realized by:** SpecDD /src/dexcom/dexcom.sdd
     - **Verified by:** `AC-1`
 - **FR-2 - MUST:** The device fetches a new reading about every 5 minutes, timed from the previous reading's timestamp.
-    - **Source:** glucose-viewing#BR-1; ASSUMPTION: the sensor produces a reading every 5 minutes
+    - **Source:** glucose-viewing#BR-1; owner confirmation, 2026-12-25 (the sensor produces a reading every 5 minutes)
     - **Realized by:** SpecDD /src/dexcom/dexcom.sdd
     - **Verified by:** `AC-2`
 - **FR-3 - MUST:** The device recovers from an expired session or a lost network without user action.
-    - **Source:** ASSUMPTION: an unattended display must recover on its own
+    - **Source:** owner confirmation, 2026-12-25 (an unattended display must recover on its own)
     - **Realized by:** SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/wifi/wifi.sdd
     - **Verified by:** `AC-3`
-- **FR-4 - MUST:** A reading older than 15 minutes is treated as stale and replaced by a "no recent data" state.
-    - **Source:** glucose-viewing#BR-2; ASSUMPTION: 15 minutes, or about three missed readings, is the right limit
+- **FR-4 - MUST:** When the newest reading is older than 15 minutes, it is treated as stale and replaced by a "no
+  recent data" state. This applies whatever the cause: a network failure, a Dexcom error, or Dexcom having no newer
+  reading.
+    - **Source:** glucose-viewing#BR-2; owner confirmation, 2026-12-25 (15 minutes, about three missed readings)
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-4`
-- **FR-5 - MUST:** The value is coloured as low, in range or high, using configurable thresholds.
-    - **Source:** ASSUMPTION: colour lets the viewer judge the value faster
+- **FR-5 - MUST:** The value is coloured by five bands: urgent low, low, in range, high and very high. The four
+  thresholds between them are configurable, with defaults of 54, 70, 180 and 250 mg/dL.
+    - **Source:** owner instruction, 2026-12-25 (five bands, all thresholds configurable; colour lets the viewer judge
+      the value faster)
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-5`
 - **FR-6 - MUST:** The owner can change settings without re-flashing, and they survive a restart.
-    - **Source:** ASSUMPTION: passwords and networks change during the device's life
+    - **Source:** owner confirmation, 2026-12-25 (passwords and networks change during the device's life)
     - **Realized by:** SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-6`
-- **FR-7 - MUST:** Touching the screen changes the brightness or wakes the display.
-    - **Source:** ASSUMPTION: a bedside device needs dimming
+- **FR-7 - MUST:** Each tap on the screen steps to the next brightness level in a fixed cycle that ends with the
+  display off, for example high, medium, low, off. A tap while the display is off starts the cycle again.
+    - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming). The exact levels are `TBD`.
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
 
 ## Quality Requirements
 
-- **NFR-1 - MUST:** The device runs unattended for days and restarts itself after a hang.
-    - **Source:** ASSUMPTION: the device is always on; the exact duration is `TBD`
+- **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
+    - **Source:** owner confirmation, 2026-12-25 (the device is always on; endurance proven by a 7-day test)
     - **Realized by:** SpecDD /dexcom-friend.sdd
     - **Verified by:** `AC-8`
 - **NFR-2 - MUST:** Passwords never appear in source code, version control, serial output or on the screen.
-    - **Source:** ASSUMPTION: the publisher account gives access to health data
+    - **Source:** owner confirmation, 2026-12-25 (the publisher account gives access to health data)
     - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-9`
 
@@ -106,7 +112,7 @@ the time is an Open Issue.
     - **Alternatives:** The official API is delayed by up to an hour. Nightscout needs a server. Bluetooth depends on the
       sensor model.
     - **Consequences:** No server is needed, but the interface is unofficial and can break without notice.
-    - **Source:** user instruction, 2026-12-18 (Dexcom Share); ASSUMPTION: direct access, without a server
+    - **Source:** user instruction, 2026-12-18 (Dexcom Share); owner confirmation, 2026-12-25 (direct access, without a server)
 - **DEC-3 - Write a new client instead of adopting an existing project**
     - **Context:** The owner expects existing Dexcom libraries to have parts that do not work well.
     - **Decision:** dexcom-friend gets its own Dexcom Share client. Existing projects serve as references.
@@ -125,13 +131,13 @@ the time is an Open Issue.
     - **Consequences:** It supports the CO5300, and the owner confirmed that the hello world built with it works on the
       board. Touch needs a separate library.
     - **Source:** current configuration in `platformio.ini`
-- **DEC-6 - Keep settings in the ESP32's internal storage**
-    - **Decision:** All settings, including passwords, are kept in the chip's non-volatile storage.
-    - **Alternatives:** A microSD card is easier to edit, but anyone who removes it can read unencrypted passwords. A
-      split is possible: passwords inside, everything else on the card.
-    - **Consequences:** No card is needed. Internal storage is not encrypted by default either, so someone with the device
-      and the right tools could read it.
-    - **Source:** ASSUMPTION: proposed by Claude in SpecDD /src/settings/settings.sdd
+- **DEC-6 - Keep settings on a microSD card**
+    - **Decision:** All settings, including passwords, are kept on the microSD card in the device.
+    - **Alternatives:** The chip's internal non-volatile storage needs no card, but can only be edited through the
+      device. A split keeps passwords inside and everything else on the card.
+    - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
+      card can read the Wi-Fi and Dexcom passwords, which are stored unencrypted.
+    - **Source:** owner decision, 2026-12-25
 
 ## SpecDD Realization
 
@@ -149,10 +155,12 @@ the time is an Open Issue.
 - **AC-2:** Over one hour of normal operation, each new reading appears without user action.
 - **AC-3:** After the Wi-Fi is switched off for 2 minutes and back on, readings resume without a restart.
 - **AC-4:** With no new data, the value is replaced by "no recent data" once the last reading is over 15 minutes old.
-- **AC-5:** Test readings below, inside and above the thresholds appear in three distinct colours.
+- **AC-5:** Test readings in each of the five bands appear in five distinct colours.
 - **AC-6:** A changed setting is still in effect after a power cycle, without re-flashing.
-- **AC-7:** Touching the screen visibly changes the brightness or wakes the display.
-- **AC-8:** A deliberately caused hang leads to an automatic restart. The endurance test length is `TBD`.
+- **AC-7:** Repeated taps step through every brightness level, then turn the display off, and the next tap turns it
+  back on.
+- **AC-8:** A deliberately caused hang leads to an automatic restart. Over 7 days of unattended operation, new readings
+  keep appearing and no manual restart is needed.
 - **AC-9:** A search of the source, repository and serial output finds no password, and the screen never shows one.
 
 ## Risks
@@ -162,6 +170,8 @@ the time is an Open Issue.
 - **Login errors are ambiguous.** Dexcom can report a wrong region or a missing follower as a wrong password, so the
   message must mention all three.
 - **Repeated failed logins could lock the wearer's account.** The client must wait between attempts.
+- **The microSD card holds the passwords unencrypted.** A lost or borrowed card exposes the wearer's Dexcom account and
+  the Wi-Fi password.
 
 ## Open Issues
 
@@ -171,7 +181,7 @@ the time is an Open Issue.
 - How are settings entered? A setup page opened over the device's own Wi-Fi needs a phone or computer, and a serial
   console needs a computer. SpecDD /src/settings/settings.sdd currently requires changes "on the device without a
   computer", which rules out the serial console.
-- Should settings stay in internal storage, move to a microSD card or be split? This confirms or replaces `DEC-6`.
+- Which pins connect the board's microSD slot, and what file format holds the settings? This completes `DEC-6`.
 - How does the device get the correct time? Internet time (NTP) is the usual choice, but no spec covers it yet.
 - Should the pioarduino platform be fixed to one release? `DEC-4` currently allows it to change between builds.
 - Which library drives the CST820 touch chip?

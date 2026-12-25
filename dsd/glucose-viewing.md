@@ -9,9 +9,9 @@ The central risk is a display that looks right but is wrong: an old or missing v
 
 ## Basis of This Draft
 
-The owner stated the purpose: show the live glucose level from Dexcom Share on the ESP32 device. Most other content was
-proposed by Claude in the first requirements draft and has not been confirmed by the owner. Those items carry
-`ASSUMPTION` in their source.
+The owner stated the purpose: show the live glucose level from Dexcom Share on the ESP32 device. The rest was proposed by
+Claude in the first requirements draft. The owner reviewed every proposed item on 2026-12-25; confirmed items cite that
+confirmation in their source.
 
 ## Scope
 
@@ -42,7 +42,7 @@ Whether the wearer, viewer and owner are the same person is `TBD`.
 - **Trend:** the direction and speed of change, normally shown as an arrow.
 - **Age:** the time since the reading was measured, not since it was downloaded.
 - **Stale reading:** a reading too old to be presented as the current value.
-- **Range:** low, in range or high, divided by a low and a high threshold.
+- **Range:** the band a value falls in, such as low, in range or high, divided by thresholds.
 - **mg/dL and mmol/L:** the two glucose units. 18 mg/dL is about 1 mmol/L.
 - **Dexcom Share:** Dexcom's cloud service that passes the wearer's readings to followers.
 - **Publisher account:** the wearer's Dexcom account, as opposed to a follower's account.
@@ -52,12 +52,12 @@ Whether the wearer, viewer and owner are the same person is `TBD`.
 - **BO-1:** A viewer can see the wearer's current glucose level on a dedicated device.
     - **Source:** user instruction, 2026-12-18
 - **BO-2:** A viewer is never misled about whether the displayed value is current.
-    - **Source:** ASSUMPTION: follows from using the display for health information
+    - **Source:** owner confirmation, 2026-12-25
 
 ## Domain Requirements
 
 - **BR-1 - MUST:** The latest available reading is shown with its trend and age.
-    - **Source:** BO-1; ASSUMPTION: trend and age are needed to interpret the value
+    - **Source:** BO-1; owner confirmation, 2026-12-25 (trend and age are needed to interpret the value)
     - **Verified by:** `AC-1`
 - **BR-2 - MUST:** A stale reading is never presented as the current value.
     - **Source:** BO-2
@@ -65,18 +65,20 @@ Whether the wearer, viewer and owner are the same person is `TBD`.
 - **BR-3 - MUST:** When no current reading is available, the viewer can see that and the reason, when known.
     - **Source:** BO-2
     - **Verified by:** `AC-3`
-- **BR-4 - MUST:** Values can be shown in mg/dL or mmol/L, with the unit always visible.
-    - **Source:** ASSUMPTION: the two units differ by a factor of 18, so an unlabelled value can be misread
+- **BR-4 - MUST:** Values can be shown in mg/dL or mmol/L, as chosen by the viewer. The number format identifies the
+  unit: mmol/L values always have exactly one decimal place with a decimal comma (for example `6,8`), and mg/dL values
+  are always positive whole numbers (for example `123`). No unit label is shown.
+    - **Source:** owner instruction, 2026-12-25
     - **Verified by:** `AC-4`
 
 ## Safety and Privacy
 
 - **CON-1 - MUST:** The display is presented as a convenience, not as a medical device, an alarm or a basis for
   treatment decisions.
-    - **Source:** ASSUMPTION: readings arrive through an unofficial interface with no availability guarantee
+    - **Source:** owner confirmation, 2026-12-25 (readings arrive through an unofficial interface with no availability guarantee)
     - **Verified by:** `AC-5`
 - **CON-2 - MUST:** Glucose data and account credentials are sent only to the service that supplies the readings.
-    - **Source:** ASSUMPTION: glucose data is sensitive health information
+    - **Source:** owner confirmation, 2026-12-25 (glucose data is sensitive health information)
     - **Verified by:** `AC-6`
 
 ## Solutions
@@ -96,7 +98,8 @@ Background and links: `docs/similar-projects.md`.
 - **AC-1:** With a current reading available, a viewer can state the value, its direction and its age from the display.
 - **AC-2:** When readings stop arriving, the last value stops being presented as current once it is stale.
 - **AC-3:** With the network disconnected or login rejected, the display says there is no current data and why.
-- **AC-4:** The same reading can be shown in either unit, and the unit is visible each time.
+- **AC-4:** The same reading can be shown in either unit. mmol/L values always show one decimal place after a comma,
+  mg/dL values never show a decimal, and no unit label appears.
 - **AC-5:** The notice required by `CON-1` is visible to the owner during first-time setup.
 - **AC-6:** A review of the solution's outgoing connections finds no other recipient of glucose data or credentials.
 

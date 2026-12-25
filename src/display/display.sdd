@@ -13,14 +13,20 @@ Must:
   The glucose value is large enough to read from across a room.
   The trend is shown as an arrow next to the value.
   The age of the reading is shown, for example `3 min ago`.
-  The value is coloured by range: low, in range or high, using thresholds from @Settings.
+  The value is coloured by band: urgent low, low, in range, high or very high, using thresholds from @Settings.
+  Each band has its own distinct colour.
   Values are shown in the unit chosen in @Settings: mg/dL or mmol/L.
+  mmol/L values are drawn with exactly one decimal place and a decimal comma, for example `6,8`.
+  mg/dL values are drawn as positive whole numbers with no decimal, for example `123`.
   A reading older than 15 minutes replaces the value with a clear "no recent data" state.
   The current connection state is shown: Wi-Fi, login or Dexcom error, with its reason.
-  Touching the screen changes brightness or wakes the display.
+  When requests succeed but Dexcom has no newer reading, the screen says so.
+  Each tap steps to the next brightness level in a fixed cycle ending with the display off.
+  A tap while the display is off starts the cycle again at its first level.
 
 Must not:
   Fetch data or manage connections itself.
+  Draw a unit label next to the value.
 
 Depends on:
   @GlucoseReading

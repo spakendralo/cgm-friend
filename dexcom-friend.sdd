@@ -28,7 +28,8 @@ Must:
   Every external library is listed in `lib_deps` in ./platformio.ini with a pinned version.
   The firmware builds with `pio run` for environment `esp32-s3-devkitc-1`.
   The device shows only data it can stand behind: a reading that is stale or unknown is never presented as current.
-  The device keeps running unattended for days without a manual reboot.
+  The device keeps running unattended indefinitely without a manual reboot.
+  Time comparisons stay correct when `millis()` wraps around after about 49.7 days.
   A hang or crash leads to an automatic restart through the watchdog.
   Large buffers, such as frame buffers or images, are allocated in PSRAM.
   User-visible text states that the device is not for treatment decisions, at least on first-time setup.
