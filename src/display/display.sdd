@@ -7,6 +7,8 @@ References:
   ../glucose/glucose.sdd
 
 Owns:
+  ./display.h
+  ./display.cpp
   @GlucoseScreen
 
 Must:

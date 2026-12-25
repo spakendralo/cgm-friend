@@ -8,6 +8,8 @@ References:
   /docs/similar-projects.md
 
 Owns:
+  ./dexcom.h
+  ./dexcom.cpp
   @DexcomShareClient
   @DexcomRegion
   @DexcomError

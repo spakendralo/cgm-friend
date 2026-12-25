@@ -4,6 +4,8 @@ Purpose:
   The data shape for one CGM glucose reading, shared by the Dexcom client and the display.
 
 Owns:
+  ./glucose.h
+  ./glucose.cpp
   @GlucoseReading
   @GlucoseTrend
   @GlucoseUnit

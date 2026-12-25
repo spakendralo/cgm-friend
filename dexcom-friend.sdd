@@ -28,6 +28,7 @@ Must:
   Every external library is listed in `lib_deps` in ./platformio.ini with a pinned version.
   The pioarduino platform in ./platformio.ini is pinned to one release, currently `55.03.313` (Arduino core 3.3.13).
   The firmware builds with `pio run` for environment `esp32-s3-devkitc-1`.
+  Host-side unit tests under ./test run with `pio test -e native`.
   The device shows only data it can stand behind: a reading that is stale or unknown is never presented as current.
   The device keeps running unattended indefinitely without a manual reboot.
   Time comparisons stay correct when `millis()` wraps around after about 49.7 days.

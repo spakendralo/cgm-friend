@@ -4,6 +4,9 @@ Purpose:
   Read the device settings from a text file on the microSD card, so the owner can change them without re-flashing.
 
 Owns:
+  ./settings.h
+  ./settings.cpp
+  /test/test_settings/test_settings.cpp
   @Settings
 
 Must:
@@ -28,18 +31,28 @@ Must:
   With no card, an unreadable card or no settings file, the screen explains how to create the file and shows the
     notice that the device is not for treatment decisions.
   A missing required key, an unknown key or an invalid value is reported on the screen by key name.
+  A line with no `=` is reported by its line number, without its text, because it may be a mistyped password.
+  Parsing and validation of the file text build and run on the host, without Arduino or SD card code.
 
 Must not:
   Write to, change or delete the settings file.
   Treat `#` inside a value as a comment, because passwords may contain it.
   Show the value of a password key, on the screen or in serial output, including in error messages.
 
+Depends on:
+  @GlucoseUnit
+  @SD_MMC
+
 Exposes:
   @Settings.load
+  @Settings.parse
 
 Tasks:
-  [ ] #1 Read and validate the settings file.
-  [ ] #2 Show the instructions screen when the card or file is missing.
+  [x] #1 Read and validate the settings file.
+  [x] #2 Show the instructions screen when the card or file is missing.
+
+Done when:
+  The parsing and validation rules are covered by native tests that pass with `pio test -e native`.
 
 Example:
   default unit: `mgdl`

@@ -4,6 +4,8 @@ Purpose:
   Keep the device connected to the configured Wi-Fi network and its clock set to the correct time.
 
 Owns:
+  ./wifi.h
+  ./wifi.cpp
   @WifiConnection
 
 Must:
