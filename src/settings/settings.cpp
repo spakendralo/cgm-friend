@@ -22,7 +22,10 @@ constexpr const char *KEY_VERY_HIGH = "very_high";
 constexpr const char *KEY_BRIGHTNESS = "brightness";
 
 constexpr const char *KNOWN_KEYS[] = {
-    KEY_WIFI_SSID, KEY_WIFI_PASSWORD, KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
+    KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
+    "wifi_ssid_2", "wifi_password_2", "wifi_ssid_3", "wifi_password_3",
+    "wifi_ssid_4", "wifi_password_4", "wifi_ssid_5", "wifi_password_5",
+    KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
     KEY_BRIGHTNESS,
 };
@@ -52,6 +55,18 @@ std::string trim(const std::string &s) {
     --end;
   }
   return s.substr(begin, end - begin);
+}
+
+// Key names of Wi-Fi network `n`, counted from 1. Network 1 has no number suffix.
+std::string wifiSsidKey(int n) {
+  return n == 1 ? KEY_WIFI_SSID : std::string(KEY_WIFI_SSID) + "_" + std::to_string(n);
+}
+std::string wifiPasswordKey(int n) {
+  return n == 1 ? KEY_WIFI_PASSWORD : std::string(KEY_WIFI_PASSWORD) + "_" + std::to_string(n);
+}
+
+bool startsWith(const std::string &s, const std::string &prefix) {
+  return s.compare(0, prefix.size(), prefix) == 0;
 }
 
 int keyIndex(const std::string &key) {
@@ -162,7 +177,9 @@ SettingsResult Settings::parse(const std::string &text) {
     }
     const int index = keyIndex(key);
     if (index < 0) {
-      problem(key, "unknown key");
+      const bool numberedWifi = startsWith(key, std::string(KEY_WIFI_SSID) + "_") ||
+                                startsWith(key, std::string(KEY_WIFI_PASSWORD) + "_");
+      problem(key, numberedWifi ? "unknown key, Wi-Fi networks are numbered 2 to 5" : "unknown key");
       continue;
     }
     if (present[index]) {
@@ -174,8 +191,8 @@ SettingsResult Settings::parse(const std::string &text) {
   }
 
   Settings &s = result.settings;
-  auto has = [&](const char *key) { return present[keyIndex(key)]; };
-  auto value = [&](const char *key) -> const std::string & { return values[keyIndex(key)]; };
+  auto has = [&](const std::string &key) { return present[keyIndex(key)]; };
+  auto value = [&](const std::string &key) -> const std::string & { return values[keyIndex(key)]; };
 
   for (const char *key : {KEY_WIFI_SSID, KEY_WIFI_PASSWORD, KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD}) {
     if (!has(key)) {
@@ -183,19 +200,38 @@ SettingsResult Settings::parse(const std::string &text) {
     }
   }
 
-  if (has(KEY_WIFI_SSID)) {
-    s.wifiSsid = value(KEY_WIFI_SSID);
-    if (s.wifiSsid.empty() || s.wifiSsid.size() > SSID_MAX) {
-      problem(KEY_WIFI_SSID, "must be 1 to 32 characters");
+  for (int n = 1; n <= MAX_WIFI_NETWORKS; ++n) {
+    const std::string ssidKey = wifiSsidKey(n);
+    const std::string passwordKey = wifiPasswordKey(n);
+    const bool hasSsid = has(ssidKey);
+    const bool hasPassword = has(passwordKey);
+    if (!hasSsid && !hasPassword) {
+      continue;
+    }
+    // Network 1 is required, so its missing keys were reported above.
+    if (n > 1 && hasSsid != hasPassword) {
+      problem(hasSsid ? passwordKey : ssidKey, "missing");
+    }
+    bool valid = hasSsid && hasPassword;
+    if (hasSsid) {
+      const size_t length = value(ssidKey).size();
+      if (length == 0 || length > SSID_MAX) {
+        valid = false;
+        problem(ssidKey, "must be 1 to 32 characters");
+      }
+    }
+    if (hasPassword) {
+      const size_t length = value(passwordKey).size();
+      if (length != 0 && (length < WIFI_PASSWORD_MIN || length > WIFI_PASSWORD_MAX)) {
+        valid = false;
+        problem(passwordKey, "must be empty or 8 to 64 characters");
+      }
+    }
+    if (valid) {
+      s.wifiNetworks.push_back({value(ssidKey), value(passwordKey)});
     }
   }
-  if (has(KEY_WIFI_PASSWORD)) {
-    s.wifiPassword = value(KEY_WIFI_PASSWORD);
-    const size_t n = s.wifiPassword.size();
-    if (n != 0 && (n < WIFI_PASSWORD_MIN || n > WIFI_PASSWORD_MAX)) {
-      problem(KEY_WIFI_PASSWORD, "must be empty or 8 to 64 characters");
-    }
-  }
+
   if (has(KEY_DEXCOM_USERNAME)) {
     s.dexcomUsername = value(KEY_DEXCOM_USERNAME);
     if (s.dexcomUsername.empty()) {

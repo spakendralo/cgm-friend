@@ -21,8 +21,14 @@ struct Settings {
     int16_t veryHigh;
   };
 
-  std::string wifiSsid;
-  std::string wifiPassword;
+  struct WifiNetwork {
+    std::string ssid;
+    std::string password;  // empty for an open network
+  };
+  static constexpr int MAX_WIFI_NETWORKS = 5;
+
+  // At least one when the settings are valid, in order of their number in the file (`wifi_ssid` is network 1).
+  std::vector<WifiNetwork> wifiNetworks;
   std::string dexcomUsername;
   std::string dexcomPassword;
   Region dexcomRegion = Region::OUS;

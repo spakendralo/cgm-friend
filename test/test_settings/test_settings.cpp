@@ -52,7 +52,8 @@ void test_spec_example_file() {
       "high=10,0\n"
       "very_high=13,9\n");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
-  TEST_ASSERT_EQUAL_STRING("HomeNet", r.settings.wifiSsid.c_str());
+  TEST_ASSERT_EQUAL(1, static_cast<int>(r.settings.wifiNetworks.size()));
+  TEST_ASSERT_EQUAL_STRING("HomeNet", r.settings.wifiNetworks[0].ssid.c_str());
   TEST_ASSERT_EQUAL_STRING("jane_doe", r.settings.dexcomUsername.c_str());
   TEST_ASSERT_TRUE(r.settings.dexcomRegion == Settings::Region::OUS);
   TEST_ASSERT_TRUE(r.settings.unit == GlucoseUnit::MmolL);
@@ -94,8 +95,8 @@ void test_value_is_trimmed_and_keeps_hash_and_equals() {
       "dexcom_username=jane_doe\n"
       "dexcom_password=#not-a-comment\n");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
-  TEST_ASSERT_EQUAL_STRING("Home Net", r.settings.wifiSsid.c_str());
-  TEST_ASSERT_EQUAL_STRING("pa#ss=word#1", r.settings.wifiPassword.c_str());
+  TEST_ASSERT_EQUAL_STRING("Home Net", r.settings.wifiNetworks[0].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("pa#ss=word#1", r.settings.wifiNetworks[0].password.c_str());
   TEST_ASSERT_EQUAL_STRING("#not-a-comment", r.settings.dexcomPassword.c_str());
 }
 
@@ -212,6 +213,85 @@ void test_empty_required_values() {
   TEST_ASSERT_TRUE(hasProblem(r, "dexcom_password"));
 }
 
+void test_numbered_wifi_networks_in_number_order() {
+  const SettingsResult r = Settings::parse(
+      "wifi_ssid_4=Office\n"
+      "wifi_password_4=office-secret\n" + REQUIRED +
+      "wifi_ssid_2=PhoneHotspot\n"
+      "wifi_password_2=\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
+  TEST_ASSERT_EQUAL(3, static_cast<int>(r.settings.wifiNetworks.size()));
+  TEST_ASSERT_EQUAL_STRING("HomeNet", r.settings.wifiNetworks[0].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("PhoneHotspot", r.settings.wifiNetworks[1].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("", r.settings.wifiNetworks[1].password.c_str());
+  TEST_ASSERT_EQUAL_STRING("Office", r.settings.wifiNetworks[2].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("office-secret", r.settings.wifiNetworks[2].password.c_str());
+}
+
+void test_five_wifi_networks() {
+  std::string text = REQUIRED;
+  for (int n = 2; n <= 5; ++n) {
+    text += "wifi_ssid_" + std::to_string(n) + "=Net" + std::to_string(n) + "\n";
+    text += "wifi_password_" + std::to_string(n) + "=password" + std::to_string(n) + "\n";
+  }
+  const SettingsResult r = Settings::parse(text);
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
+  TEST_ASSERT_EQUAL(5, static_cast<int>(r.settings.wifiNetworks.size()));
+  TEST_ASSERT_EQUAL_STRING("Net5", r.settings.wifiNetworks[4].ssid.c_str());
+}
+
+void test_incomplete_wifi_pair_reported_by_missing_key() {
+  const SettingsResult r = Settings::parse(REQUIRED +
+                                           "wifi_ssid_2=PhoneHotspot\n"
+                                           "wifi_password_3=lonely-secret\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Invalid), static_cast<int>(r.status));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_password_2", "missing"));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_ssid_3", "missing"));
+  TEST_ASSERT_FALSE(hasProblem(r, "wifi_ssid_2"));
+  TEST_ASSERT_FALSE(hasProblem(r, "wifi_password_3"));
+  assertNoSecretsInProblems(r, "lonely-secret");
+}
+
+void test_invalid_numbered_wifi_values() {
+  const SettingsResult r = Settings::parse(REQUIRED +
+                                           "wifi_ssid_2=\n"
+                                           "wifi_password_2=short\n"
+                                           "wifi_ssid_3=ThisSsidIsWayTooLongForWifiNetworks\n"
+                                           "wifi_password_3=fine-secret\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Invalid), static_cast<int>(r.status));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_ssid_2", "must be 1 to 32 characters"));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_password_2", "must be empty or 8 to 64 characters"));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_ssid_3", "must be 1 to 32 characters"));
+  TEST_ASSERT_FALSE(hasProblem(r, "wifi_password_3"));
+  assertNoSecretsInProblems(r, "short");
+  assertNoSecretsInProblems(r, "fine-secret");
+}
+
+void test_wifi_numbers_outside_2_to_5_are_unknown() {
+  const char *reason = "unknown key, Wi-Fi networks are numbered 2 to 5";
+  const SettingsResult r = Settings::parse(REQUIRED +
+                                           "wifi_ssid_6=Net6\n"
+                                           "wifi_password_6=password6\n"
+                                           "wifi_ssid_1=Net1\n"
+                                           "wifi_ssid_02=Net2\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Invalid), static_cast<int>(r.status));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_ssid_6", reason));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_password_6", reason));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_ssid_1", reason));
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_ssid_02", reason));
+  assertNoSecretsInProblems(r, "password6");
+}
+
+void test_numbered_wifi_key_set_twice() {
+  const SettingsResult r = Settings::parse(REQUIRED +
+                                           "wifi_ssid_2=PhoneHotspot\n"
+                                           "wifi_password_2=first-secret\n"
+                                           "wifi_password_2=second-secret\n");
+  TEST_ASSERT_TRUE(hasProblem(r, "wifi_password_2", "set more than once"));
+  assertNoSecretsInProblems(r, "first-secret");
+  assertNoSecretsInProblems(r, "second-secret");
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_spec_example_file);
@@ -233,5 +313,11 @@ int main() {
   RUN_TEST(test_threshold_in_wrong_unit);
   RUN_TEST(test_thresholds_must_increase);
   RUN_TEST(test_empty_required_values);
+  RUN_TEST(test_numbered_wifi_networks_in_number_order);
+  RUN_TEST(test_five_wifi_networks);
+  RUN_TEST(test_incomplete_wifi_pair_reported_by_missing_key);
+  RUN_TEST(test_invalid_numbered_wifi_values);
+  RUN_TEST(test_wifi_numbers_outside_2_to_5_are_unknown);
+  RUN_TEST(test_numbered_wifi_key_set_twice);
   return UNITY_END();
 }

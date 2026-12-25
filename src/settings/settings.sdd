@@ -10,21 +10,27 @@ Owns:
   @Settings
 
 Must:
-  Settings include: Wi-Fi network and password, Dexcom username and password, Dexcom region, unit,
+  Settings include: up to 5 Wi-Fi networks with their passwords, Dexcom username and password, Dexcom region, unit,
     urgent low, low, high and very high thresholds, and brightness.
   Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
   The owner changes settings by editing that file on a computer. There is no on-device setup flow.
   Settings are read once at startup. A changed file takes effect after a restart.
   Each line is `key=value`. The value is everything after the first `=`, with surrounding whitespace removed.
   A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
-  Keys: `wifi_ssid`, `wifi_password`, `dexcom_username`, `dexcom_password`, `dexcom_region` (`us`, `ous` or `jp`),
+  Keys: `wifi_ssid`, `wifi_password`, `wifi_ssid_N` and `wifi_password_N` for N from 2 to 5, `dexcom_username`, `dexcom_password`, `dexcom_region` (`us`, `ous` or `jp`),
     `unit` (`mgdl` or `mmol`), `urgent_low`, `low`, `high`, `very_high`, `brightness`.
+  `wifi_ssid` / `wifi_password` is network 1. `wifi_ssid_N` / `wifi_password_N` add network N, for N from 2 to 5.
+    Numbers may be skipped, for example networks 1, 2 and 4. The networks are listed in order of their number.
+  An SSID is 1 to 32 characters. A Wi-Fi password is empty, for an open network, or 8 to 64 characters.
+  An SSID without its password key, or a password key without its SSID, is reported by the missing key's name.
+  A numbered Wi-Fi key outside 2 to 5, or written with a leading zero, such as `wifi_ssid_6` or `wifi_ssid_02`,
+    is reported as an unknown key.
   Thresholds are given in the chosen `unit` and must increase from `urgent_low` to `very_high`.
   mg/dL thresholds are whole numbers. mmol/L thresholds have at most one decimal place, written with a comma or a
     point, for example `3,9` or `3.9`.
   Missing thresholds default to the values for the chosen unit, listed below.
   `brightness` is the starting level of the brightness cycle: `high`, `medium` or `low`. `off` is not allowed.
-  The Wi-Fi keys, `dexcom_username` and `dexcom_password` are required. The other keys fall back to the defaults below
+  `wifi_ssid`, `wifi_password`, `dexcom_username` and `dexcom_password` are required. The other keys fall back to the defaults below
     when missing.
   Thresholds must lie within Dexcom's reporting range: 40 to 400 mg/dL, or 2,2 to 22,2 mmol/L. Otherwise they are
     reported as invalid, which also catches a threshold written in the wrong unit, such as `70` with `unit=mmol`.
@@ -50,6 +56,7 @@ Exposes:
 Tasks:
   [x] #1 Read and validate the settings file.
   [x] #2 Show the instructions screen when the card or file is missing.
+  [x] #3 Read up to 5 Wi-Fi networks.
 
 Done when:
   The parsing and validation rules are covered by native tests that pass with `pio test -e native`.
@@ -65,6 +72,9 @@ Example: settings file
   # dexcom-friend settings
   wifi_ssid=HomeNet
   wifi_password=secret
+  # optional: more networks, numbered 2 to 5
+  wifi_ssid_2=PhoneHotspot
+  wifi_password_2=secret
   dexcom_username=jane_doe
   dexcom_password=secret
   # us, ous or jp

@@ -84,6 +84,12 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/glucose/glucose.sdd
     - **Verified by:** `AC-10`
 
+- **FR-11 - MUST:** The owner can configure up to 5 Wi-Fi networks, for example home and a phone hotspot. The
+  device joins one that is in range and moves to another when its network is lost or rejects the password.
+    - **Source:** owner decision, 2026-12-26 (GitHub issue #12; up to 5 numbered networks)
+    - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/wifi/wifi.sdd
+    - **Verified by:** `AC-13`
+
 ## Quality Requirements
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
@@ -181,13 +187,28 @@ over NTP (`DEC-7`).
     - **Consequences:** SensorLib lists the CST820 as supported, but it has not been tested on this board yet.
     - **Source:** owner decision, 2026-12-25
 
+- **DEC-11 - Choose among several Wi-Fi networks by scanning**
+    - **Decision:** The settings file lists up to 5 networks: `wifi_ssid` / `wifi_password` as network 1 and
+      `wifi_ssid_N` / `wifi_password_N` for N from 2 to 5, with gaps allowed. Each connection attempt scans without
+      blocking and joins the strongest configured network, skipping the one the previous attempt used when another is
+      visible. When the scan sees none of them, for example hidden networks, the networks are tried in listed order. A
+      new attempt starts at least every 30 seconds while disconnected. Once connected, the device stays on that network.
+      The status shows the network name and the last failure reason with the network it happened on.
+    - **Alternatives:** Trying the networks only in listed order, which needs no scan but waits 30 seconds for each
+      unreachable network; the core's `WiFiMulti`, whose scan blocks the main loop for several seconds; moving back to
+      a stronger or preferred network while connected, which drops the connection while switching; no limit on the
+      number of networks.
+    - **Consequences:** Existing settings files keep working unchanged. With hidden networks only, finding the right
+      one can take up to 30 seconds per configured network.
+    - **Source:** owner decision, 2026-12-26 (GitHub issue #12)
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
 - `SpecDD /src/src.sdd`: startup order and boundaries between the parts.
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
-- `SpecDD /src/wifi/wifi.sdd`: network connection and reconnection.
+- `SpecDD /src/wifi/wifi.sdd`: network choice, connection and reconnection.
 - `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
 
@@ -206,6 +227,8 @@ over NTP (`DEC-7`).
 - **AC-9:** A search of the source, repository and serial output finds no password, and the screen never shows one.
 - **AC-10:** After 3 hours of normal operation the graph shows about 36 dots matching the Dexcom app's 3-hour graph, and
   a reading missed during a Wi-Fi outage reappears after the next successful fetch.
+- **AC-13:** With two networks configured, switching off the one in use makes the device connect to the other within
+  about 1 minute, and readings resume without a restart.
 
 ## Risks
 
