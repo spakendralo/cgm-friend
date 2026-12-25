@@ -10,6 +10,7 @@ Structure:
   ./display: Screen rendering and touch handling
   ./settings: Settings file on the microSD card
   ./wifi: Wi-Fi connection management and network time
+  ./hwcheck: Bench sketch that checks the board hardware, built as its own environment
 
 Owns:
   ./main.cpp

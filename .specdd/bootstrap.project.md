@@ -9,6 +9,8 @@ Project facts and rules for dexcom-friend. They apply to every spec in this proj
 - **Display:** 1.8" AMOLED, 368 × 448, **CO5300** controller, QSPI bus.
 - **Touch:** **CST820** on I2C. In Waveshare's code it goes through the `Arduino_CST816x` class.
 - **IO expander:** XCA9554 / TCA9554 at I2C address `0x20`. Waveshare's V2 examples set pins 0–2 LOW, wait 20 ms, then set them HIGH at startup. What each of those pins controls isn't documented.
+  - **Run this sequence before `gfx->begin()`** (confirmed on the board 2026-12-25). Pulsing pins 0–2 LOW after the display has started blanks the screen: drawing calls still succeed, but nothing shows.
+  - The expander keeps its register values across an ESP32 reset. After a reset it read config `0x78` (pins 0–2 and 7 outputs) and output `0xFF`.
 
 ### Pins (from Waveshare's `examples/arduino/libraries/board_config/pin_config.h`)
 | Function | GPIO |
@@ -24,10 +26,11 @@ Project facts and rules for dexcom-friend. They apply to every spec in this proj
 | SD_MMC CMD | 1 |
 | SD_MMC D0 | 3 |
 
-### microSD (from Waveshare's `V2_14_LVGL_SD_Test`; accepted by the owner 2026-12-25, not tested on the board)
+### microSD (from Waveshare's `V2_14_LVGL_SD_Test`; mounting confirmed on the board 2026-12-25)
 - The card uses the SD_MMC peripheral in **1-bit mode**, not SPI: `SD_MMC.setPins(2, 1, 3)`, then `SD_MMC.begin("/sdcard", true)`.
 - Before mounting, the example sets IO expander pin 7 HIGH and waits 3 s. What pin 7 controls isn't documented. Do the same.
 - Waveshare's `pin_config.h` says its shared pins were verified against the V1 board. The V2 SD example uses the same pins.
+- Confirmed with a 32 GB SDHC card, mounted with the pin 7 HIGH step and the 3 s wait. Mounting without the wait has not been tried.
 
 PlatformIO builds this project as a generic `esp32-s3-devkitc-1`, so the board's own pin names aren't available. Always define the pins yourself, and pass them explicitly: `Wire.begin(15, 14)`.
 
@@ -38,6 +41,30 @@ Arduino_DataBus *bus = new Arduino_ESP32QSPI(12, 11, 4, 5, 6, 7);
 Arduino_CO5300 *gfx = new Arduino_CO5300(bus, GFX_NOT_DEFINED, 0, 368, 448, 16, 0, 0, 0);
 ```
 The trailing `16, 0, 0, 0` are column/row offsets and are required.
+
+### Brightness (confirmed on the board 2026-12-25)
+- `gfx->setBrightness(level)` sets 255, 128 and 32 visibly. `setBrightness(0)` turns the panel dark.
+- After `setBrightness(0)`, `setBrightness(255)` brings the picture back without calling `gfx->begin()` again.
+
+### Touch setup that works (confirmed on the board 2026-12-25)
+```cpp
+#include <TouchDrvCST.hpp>
+TouchDrvCSTXXX touch;
+Wire.begin(15, 14);
+touch.setPins(-1, -1);                     // no reset pin; INT is handled outside the driver
+touch.setTouchDrvModel(TouchDrv_CST8XX);   // skip auto-detection, which probes the CST226 first and logs errors
+touch.begin(Wire, CST816_SLAVE_ADDRESS);   // 0x15; do not pass the pins again once Wire is running
+touch.disableAutoSleep();
+```
+- The chip reports model `CST820`, chip ID `0xB7`.
+- Read taps by polling `touch.getTouchPoints()` over I2C. Don't use `touch.isPressed()` with the INT pin: it reads the pin level, but the CST820 only pulses it.
+- Touch INT on GPIO 21 works: it gives several FALLING pulses (about 5–30) for every tap.
+- Touch keeps working while the brightness is 0.
+- Touch coordinates match the display's pixels as they come from the driver: no swap, mirror or scaling is needed.
+- One tap is read as one tap when a press is detected as a change from no touch points to at least one. No debounce is needed.
+
+### Hardware check sketch
+`src/hwcheck/hwcheck.cpp` checks the display, IO expander, microSD, touch and brightness: `pio run -e hwcheck -t upload`.
 
 ## Toolchain
 - **IDE:** CLion with the PlatformIO plugin. PlatformIO Core is installed with Homebrew.
