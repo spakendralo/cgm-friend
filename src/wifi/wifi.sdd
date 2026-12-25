@@ -1,7 +1,7 @@
 Spec: Wi-Fi Connection
 
 Purpose:
-  Keep the device connected to the configured Wi-Fi network and its clock set to the correct time.
+  Keep the device connected to one of the configured Wi-Fi networks and its clock set to the correct time.
 
 Owns:
   ./wifi.h
@@ -9,17 +9,28 @@ Owns:
   @WifiConnection
 
 Must:
-  The device connects to the Wi-Fi network from @Settings at startup.
+  The device connects to one of the Wi-Fi networks from @Settings at startup.
+  With more than one network, each connection attempt first scans for networks without blocking the main loop,
+    then joins the configured network with the strongest signal.
+  An attempt skips the network the previous attempt used when another configured network is visible, so a network
+    with a wrong password does not keep the others out.
+  When the scan finds none of the configured networks, for example because they are hidden, or the scan fails,
+    the attempts go through the networks one at a time in listed order.
+  With one network, the device connects to it directly, without a scan.
   A dropped connection is retried automatically, with no reboot or user action needed.
   While disconnected, a new connection attempt starts at least every 30 seconds, whatever the disconnect reason.
+  Once connected, the device stays on that network until the connection is lost. It does not move to a stronger
+    or earlier listed network while connected.
   The current connection state is available to the rest of the firmware.
+  The name of the network the device is connected to, or is trying, is available to the rest of the firmware.
   The reason for the last lost or failed connection is available as a short text, for example `network not found`
-    or `wrong password?`.
+    or `wrong password?`, together with the name of the network it happened on.
   After connecting, the clock is synced over NTP from `pool.ntp.org`, and again at least every 6 hours.
   Whether the clock has been set since startup is available to the rest of the firmware.
 
 Must not:
   Send glucose data or credentials to the NTP server.
+  Show or log a Wi-Fi password.
 
 Depends on:
   @Settings
@@ -29,13 +40,29 @@ Exposes:
   @WifiConnection.poll
   @WifiConnection.isConnected
   @WifiConnection.reason
+  @WifiConnection.reasonNetwork
+  @WifiConnection.networkName
   @WifiConnection.isTimeSet
 
 Tasks:
   [x] #1 Connect at startup and set the clock over NTP, checked on the board.
   [ ] #2 Check the router restart scenario on the board.
+  [ ] #3 Check the network switch scenarios on the board.
 
 Scenario: router restarts
   Given the device is connected
   When the Wi-Fi network disappears for 2 minutes and comes back
   Then the device reconnects without a reboot
+
+Scenario: preferred network goes down
+  Given the device is connected to the first of two configured networks
+  And the second network is in range
+  When the first network disappears
+  Then within about 1 minute the device connects to the second network without a reboot
+
+Scenario: wrong password on the strongest network
+  Given two configured networks are in range
+  And the stronger one has a wrong password in the settings
+  When the device starts
+  Then it connects to the other network within about 1 minute
+  And the status shows the wrong password reason with the stronger network's name until it connects

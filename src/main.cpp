@@ -75,8 +75,9 @@ void showInstructions(const char *reason) {
                     {
                         {"Create dexcom-friend.cfg in the root of a FAT microSD card, one key=value per line:"},
                         {"wifi_ssid, wifi_password, dexcom_username, dexcom_password", StatusTone::Accent},
-                        {"Optional: dexcom_region (us/ous/jp), unit (mgdl/mmol), urgent_low, low, high, very_high, "
-                         "brightness (high/medium/low)",
+                        {"Optional: wifi_ssid_2 / wifi_password_2 up to _5 for more networks, dexcom_region "
+                         "(us/ous/jp), unit (mgdl/mmol), urgent_low, low, high, very_high, brightness "
+                         "(high/medium/low)",
                          StatusTone::Muted},
                         {"Then insert the card and restart."},
                         {NOTICE, StatusTone::Notice},
@@ -111,12 +112,17 @@ void logSettingsResult(const SettingsResult &result) {
   }
 }
 
+// Shows network names, never passwords.
 std::string wifiStatusText() {
+  const std::string network = wifi.networkName();
   if (wifi.isConnected()) {
-    return "Wi-Fi: connected";
+    return "Wi-Fi: connected to " + network;
   }
   const std::string reason = wifi.reason();
-  return reason.empty() ? "Wi-Fi: connecting..." : "Wi-Fi: " + reason + ", retrying";
+  if (!reason.empty()) {
+    return "Wi-Fi " + std::string(wifi.reasonNetwork()) + ": " + reason + ", retrying";
+  }
+  return network.empty() ? "Wi-Fi: searching..." : "Wi-Fi: connecting to " + network + "...";
 }
 
 // Collects what the glucose screen shows. The most important connection problem gets the status line.
