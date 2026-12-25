@@ -75,7 +75,7 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
 
-- **FR-8 - MUST:** Below the value, a graph shows the readings of the last 3 hours as dots at their own times, with
+- **FR-8 - MUST:** In the half of the screen next to the value (`FR-9`), a graph shows the readings of the last 3 hours as dots at their own times, with
   the newest as a hollow ring. Its background is tinted by band, lines mark the low and high thresholds with their
   values, and its vertical scale is fixed from 40 mg/dL (2,2 mmol/L), the lowest value Dexcom reports, up to the very
   high threshold; a reading above it is drawn at the top edge.
@@ -83,6 +83,14 @@ below describes the target state.
       dots; fixed scale from 40 mg/dL to the very high threshold)
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/glucose/glucose.sdd
     - **Verified by:** `AC-10`
+
+- **FR-9 - MUST:** The glucose screen is split into two halves of equal height, one with the value, trend, age and
+  status, the other with the graph. The halves swap places every hour. Every screen, including status screens, also
+  drifts within ±4 px on both axes, 1 px per minute, along a path that covers every offset.
+    - **Source:** ISSUE-10 (the always-on AMOLED panel can burn in); owner decisions, 2026-12-25 (equal halves so the
+      band zones never stay on the same rows, hourly swap, 1 px per minute drift, drift on status screens)
+    - **Realized by:** SpecDD /src/display/display.sdd
+    - **Verified by:** `AC-11`
 
 ## Quality Requirements
 
@@ -180,6 +188,18 @@ over NTP (`DEC-7`).
       examples use but which is not in the PlatformIO registry and would have to be copied into `lib/`.
     - **Consequences:** SensorLib lists the CST820 as supported, but it has not been tested on this board yet.
     - **Source:** owner decision, 2026-12-25
+- **DEC-9 - Spread AMOLED wear by swapping screen halves and drifting the picture**
+    - **Context:** The device is always on. The band zones of the graph are wide stripes and the value, lines and labels
+      sit on fixed pixels, so the panel would age unevenly (ISSUE-10).
+    - **Decision:** The value half and the graph half swap places every hour, so each row spends half the time under
+      each. On top of that, every screen drifts within ±4 px, 1 px per minute, so thin lines and text edges are
+      spread over neighbouring pixels.
+    - **Alternatives:** Only a ±4 px drift, which leaves the inside of the zone stripes on the same rows; swapping
+      with the graph taller than half the screen, which keeps the middle rows tinted in both layouts; swapping at each
+      new reading, which keeps the screen changing.
+    - **Consequences:** The graph is a little shorter than before, and the status line moves from the bottom of the
+      screen into the value half. The layout jumps once an hour. All content keeps at least 4 px from the panel edges.
+    - **Source:** owner decisions, 2026-12-25
 
 ## SpecDD Realization
 
@@ -206,6 +226,8 @@ over NTP (`DEC-7`).
 - **AC-9:** A search of the source, repository and serial output finds no password, and the screen never shows one.
 - **AC-10:** After 3 hours of normal operation the graph shows about 36 dots matching the Dexcom app's 3-hour graph, and
   a reading missed during a Wi-Fi outage reappears after the next successful fetch.
+- **AC-11:** Over two hours of operation, the value half and the graph half swap places after each hour, and the
+  picture moves 1 px at a time without any content being cut off at the panel edges.
 
 ## Risks
 

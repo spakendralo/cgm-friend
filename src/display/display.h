@@ -59,6 +59,25 @@ bool graphX(int64_t timestampMs, int64_t nowMs, int16_t width, int16_t &x);
 // Values outside the scale are clamped to its edges.
 int16_t graphY(int16_t value, const GraphScale &scale, int16_t height);
 
+// Burn-in protection: every screen drifts within ±DRIFT_MAX px and the glucose screen's halves swap every hour.
+constexpr int8_t DRIFT_MAX = 4;
+
+struct Offset {
+  int8_t dx = 0;
+  int8_t dy = 0;
+};
+
+inline bool operator==(const Offset &a, const Offset &b) { return a.dx == b.dx && a.dy == b.dy; }
+inline bool operator!=(const Offset &a, const Offset &b) { return !(a == b); }
+
+// The drift offset for a minute of uptime. A back-and-forth path through every offset of the ±DRIFT_MAX grid,
+// starting at no offset; each minute changes one axis by 1 px.
+Offset driftOffset(uint32_t minute);
+
+// True when the graph half is on top for a minute of uptime: the value half is on top for the first hour, then they
+// alternate every hour.
+bool graphOnTop(uint32_t minute);
+
 }  // namespace display
 
 // Everything the glucose screen shows. The main loop fills it from the other modules.
@@ -101,12 +120,15 @@ class GlucoseScreen {
   void poll();
 
  private:
-  void flushIfChanged(const std::string &key);
+  void present(const std::string &key);
+  void updateClock();
+  void shiftFrame(int dx, int dy);
+  std::vector<std::string> limitedLines(const std::string &text, const uint8_t *font, size_t maxLines);
   int16_t drawWrapped(const std::string &text, const uint8_t *font, int16_t lineHeight, int16_t y, uint16_t color);
   void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
   void drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, uint16_t color);
-  void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t bottom);
-  int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t bottom);
+  void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
+  int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
   int16_t textWidth(const std::string &text, const uint8_t *font);
   void setBrightnessIndex(size_t index);
 
@@ -120,6 +142,9 @@ class GlucoseScreen {
   GlucoseUnit unit_ = GlucoseUnit::MgDl;
   Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
   std::string shownKey_;
+  uint32_t minute_ = 0;  // minutes of uptime, counted so that a `millis()` wrap does not disturb it
+  uint32_t minuteStartMs_ = 0;
+  display::Offset shownOffset_;  // the drift of the frame on the panel
 };
 
 #endif

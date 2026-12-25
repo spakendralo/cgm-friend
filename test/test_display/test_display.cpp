@@ -1,6 +1,8 @@
 // Host tests for the display logic: pio test -e native
 #include <unity.h>
 
+#include <cstdlib>
+
 #include "../../src/display/display.h"
 
 namespace {
@@ -172,6 +174,42 @@ void test_graph_y_maps_top_to_zero_and_clamps() {
   TEST_ASSERT_EQUAL(100, display::graphY(20, scale, 101));
 }
 
+// Scenario: halves swap every hour
+void test_halves_swap_every_hour() {
+  TEST_ASSERT_FALSE(display::graphOnTop(0));
+  TEST_ASSERT_FALSE(display::graphOnTop(59));
+  TEST_ASSERT_TRUE(display::graphOnTop(60));
+  TEST_ASSERT_TRUE(display::graphOnTop(119));
+  TEST_ASSERT_FALSE(display::graphOnTop(120));
+}
+
+// Scenario: drift path
+void test_drift_path() {
+  const display::Offset start = display::driftOffset(0);
+  TEST_ASSERT_EQUAL(0, start.dx);
+  TEST_ASSERT_EQUAL(0, start.dy);
+  bool seen[9][9] = {};
+  display::Offset previous = start;
+  for (uint32_t minute = 0; minute <= 1000; ++minute) {
+    const display::Offset o = display::driftOffset(minute);
+    TEST_ASSERT_TRUE(o.dx >= -display::DRIFT_MAX && o.dx <= display::DRIFT_MAX);
+    TEST_ASSERT_TRUE(o.dy >= -display::DRIFT_MAX && o.dy <= display::DRIFT_MAX);
+    if (minute > 0) {
+      const int step = abs(o.dx - previous.dx) + abs(o.dy - previous.dy);
+      TEST_ASSERT_EQUAL(1, step);  // one axis, 1 px
+    }
+    if (minute < 160) {
+      seen[o.dy + 4][o.dx + 4] = true;
+    }
+    previous = o;
+  }
+  for (const auto &row : seen) {
+    for (bool s : row) {
+      TEST_ASSERT_TRUE(s);
+    }
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -186,5 +224,7 @@ int main() {
   RUN_TEST(test_graph_places_dots_by_their_own_time);
   RUN_TEST(test_graph_x_window_edges);
   RUN_TEST(test_graph_y_maps_top_to_zero_and_clamps);
+  RUN_TEST(test_halves_swap_every_hour);
+  RUN_TEST(test_drift_path);
   return UNITY_END();
 }

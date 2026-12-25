@@ -18,8 +18,21 @@ Must:
   The age of the reading is shown, for example `3 min ago`.
   The value is coloured by band: urgent low, low, in range, high or very high, using thresholds from @Settings.
   Each band has its own distinct colour: urgent low red, low orange, in range green, high yellow, very high magenta.
-  The value and the trend arrow sit side by side in the upper part, the age below them, the graph below the age, and
-    connection problems on a status line at the bottom.
+  The glucose screen is split into two halves of equal height. One half holds the value and the trend arrow side by
+    side, the age below them, and below the age a status area for connection problems or notes. The other half holds
+    the graph. Nothing is drawn across the line between the halves.
+  The content of the value half is stacked against the edge it shares with the graph, so it sits next to the graph
+    in either order of the halves. When there is no current value, a headline such as `No recent data` takes the
+    value's place, with its detail below it on up to two lines.
+  The status area holds up to three lines. Longer text ends with `...` on the third line. A connection problem takes
+    the place of a note when both apply.
+  The halves swap places every hour of uptime: the value half is on top for one hour, the graph half for the next.
+  Every screen, including status screens, drifts by whole pixels within ±4 px horizontally and vertically of its
+    layout position, moving 1 px each minute of uptime.
+  The drift follows a fixed back-and-forth path through all 81 offsets of the ±4 px grid. It starts at no offset,
+    and each step changes one axis by 1 px.
+  At every drift offset, all drawn content stays inside the panel.
+  The swap and drift continue correctly when `millis()` wraps around.
   The graph shows the readings of the last 3 hours from @GlucoseHistory as white dots, placed by their own timestamps
     on a time axis that ends at the current time. Dots are not joined, so missing readings leave a visible gap.
   The newest reading is drawn as a hollow ring instead of a filled dot.
@@ -48,7 +61,7 @@ Must:
   A tap while the display is off starts the cycle again at high.
   After startup the brightness is the level from @Settings.
   Band choice, value formatting, age text, the stale rule, the brightness cycle, the graph's vertical scale and dot
-    positions build and run on the host, without display or touch code.
+    positions, the drift path and the half swap build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -72,10 +85,11 @@ Tasks:
   [x] #3 Add touch handling for brightness.
   [x] #4 Which touch library should drive the CST820? SensorLib 0.5.2, `TouchDrvCST.hpp`.
   [ ] #5 Draw the 3-hour graph.
+  [ ] #6 Swap the halves hourly and drift every screen to spread AMOLED wear.
 
 Done when:
   Band choice, value formatting, age text, the stale rule, the brightness cycle, the graph's vertical scale and dot
-    positions are covered by native tests that pass with `pio test -e native`.
+    positions, the drift path and the half swap are covered by native tests that pass with `pio test -e native`.
 
 Scenario: stale reading
   Given the last reading is 16 minutes old
@@ -107,3 +121,15 @@ Scenario: low value
   Given the low threshold is 70 mg/dL
   When a reading of 62 mg/dL is shown
   Then the value is drawn in the low colour
+
+Scenario: halves swap every hour
+  Given the device has been running for 59 minutes with the value half on top
+  When the uptime reaches 60 minutes
+  Then the graph half is on top and the value half below it
+  And at 120 minutes the value half is on top again
+
+Scenario: drift path
+  Given the device has just started
+  Then every screen is drawn at no offset
+  And each minute the offset changes by 1 px on one axis
+  And within 160 minutes every offset from -4 to 4 px on both axes has been used

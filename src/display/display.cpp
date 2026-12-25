@@ -104,6 +104,25 @@ int16_t graphY(int16_t value, const GraphScale &scale, int16_t height) {
   return static_cast<int16_t>((static_cast<int32_t>(scale.top - value) * (height - 1) + range / 2) / range);
 }
 
+Offset driftOffset(uint32_t minute) {
+  constexpr uint32_t SIDE = 2 * DRIFT_MAX + 1;
+  constexpr uint32_t LAST = SIDE * SIDE - 1;
+  constexpr uint32_t PERIOD = 2 * LAST;
+  // Starting halfway along the path puts minute 0 at the centre of the grid.
+  const uint32_t p = (minute % PERIOD + LAST / 2) % PERIOD;
+  const uint32_t k = p <= LAST ? p : PERIOD - p;
+  const uint32_t row = k / SIDE;
+  const uint32_t col = row % 2 == 0 ? k % SIDE : SIDE - 1 - k % SIDE;
+  Offset offset;
+  offset.dx = static_cast<int8_t>(static_cast<int>(col) - DRIFT_MAX);
+  offset.dy = static_cast<int8_t>(static_cast<int>(row) - DRIFT_MAX);
+  return offset;
+}
+
+bool graphOnTop(uint32_t minute) {
+  return (minute / 60) % 2 == 1;
+}
+
 }  // namespace display
 
 #ifdef ARDUINO
@@ -115,11 +134,13 @@ int16_t graphY(int16_t value, const GraphScale &scale, int16_t height) {
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 
 // U8g2 font data, from the U8g2 library's C sources.
 extern "C" {
 extern const uint8_t u8g2_font_logisoso92_tn[];
+extern const uint8_t u8g2_font_logisoso30_tr[];
 extern const uint8_t u8g2_font_helvB24_tr[];
 extern const uint8_t u8g2_font_helvR18_tr[];
 extern const uint8_t u8g2_font_helvR14_tr[];
@@ -142,31 +163,42 @@ constexpr int16_t MARGIN = 16;
 constexpr uint32_t TOUCH_POLL_MS = 20;
 
 const uint8_t *const FONT_VALUE = u8g2_font_logisoso92_tn;
+const uint8_t *const FONT_HEADING = u8g2_font_logisoso30_tr;  // the age and the headlines
 const uint8_t *const FONT_LARGE = u8g2_font_helvB24_tr;
 const uint8_t *const FONT_MEDIUM = u8g2_font_helvR18_tr;
 const uint8_t *const FONT_SMALL = u8g2_font_helvR14_tr;
 constexpr int16_t LINE_LARGE = 32;
 constexpr int16_t LINE_SMALL = 22;
 
-// Layout of the glucose screen: value and age in the upper part, the graph below, the status line at the bottom.
-constexpr int16_t VALUE_BASELINE = 112;
-constexpr int16_t VALUE_HEIGHT = 92;
+// The glucose screen has two halves of equal height that swap places every hour, so the graph's tinted zones never
+// stay on the same rows. All content keeps at least DRIFT_MAX px from the panel edges and the line between the halves.
+constexpr int16_t HALF = HEIGHT / 2;
+
+// The value half. Its content is stacked against the edge it shares with the graph, CONTENT_GAP px from it. Rows are
+// measured from the top of the stack.
+constexpr int16_t CONTENT_GAP = 12;
+constexpr int16_t VALUE_HEIGHT = 92;       // the value glyphs, all above the baseline
 constexpr int16_t ARROW_GAP = 18;
 constexpr int16_t ARROW_BOX = 70;
 constexpr int16_t DOUBLE_ARROW_BOX = 104;
-constexpr int16_t AGE_BASELINE = 156;
-constexpr int16_t NOTE_BASELINE = 182;
-constexpr int16_t HEADLINE_BASELINE = 100;
-constexpr int16_t DETAIL_BASELINE = 140;
-constexpr int16_t BOTTOM_MARGIN = 14;
+constexpr int16_t AGE_GAP = 10;            // between the value and the age
+constexpr int16_t HEADING_ASCENT = 30;     // FONT_HEADING, used for the age and the headlines
+constexpr int16_t HEADING_DESCENT = 8;
+constexpr int16_t DETAIL_GAP = 10;         // between a headline and its detail
+constexpr int16_t DETAIL_ASCENT = 19;      // FONT_MEDIUM
+constexpr int16_t DETAIL_DESCENT = 5;
+constexpr int16_t DETAIL_LINE = 24;
+constexpr size_t DETAIL_LINES = 2;
+constexpr int16_t STATUS_GAP = 7;          // between the rows above and the status area
+constexpr int16_t STATUS_ASCENT = 15;      // FONT_SMALL
+constexpr int16_t STATUS_DESCENT = 4;
+constexpr int16_t STATUS_LINE = 20;
+constexpr size_t STATUS_LINES = 3;         // the tallest stack is 206 px, which fits the half with drift
 
-// The graph. It reaches down to the status line, or close to the bottom edge when there is none.
-constexpr int16_t GRAPH_TOP = 194;
-constexpr int16_t GRAPH_BOTTOM_MAX = HEIGHT - 18;
+// The graph half: the graph keeps GRAPH_PAD px from the half's top and bottom.
+constexpr int16_t GRAPH_PAD = 10;
 constexpr int16_t GRAPH_SIDE = 8;          // the graph is wider than the text margins
 constexpr int16_t GRAPH_LABEL_GAP = 4;     // between the graph and its threshold labels
-constexpr int16_t STATUS_ASCENT = 15;      // height of FONT_SMALL above its baseline
-constexpr int16_t STATUS_GAP = 10;         // between the graph and the status line
 constexpr int16_t DOT_RADIUS = 3;
 constexpr int16_t RING_RADIUS = 5;
 constexpr int16_t DOT_INSET = RING_RADIUS + 1;  // keeps every dot and the ring inside the graph
@@ -289,6 +321,7 @@ bool GlucoseScreen::begin() {
     return false;
   }
   setBrightnessIndex(brightnessIndex_);
+  minuteStartMs_ = millis();
   canvas_->fillScreen(COLOR_BLACK);
   canvas_->flush();
 
@@ -317,7 +350,53 @@ void GlucoseScreen::setBrightnessIndex(size_t index) {
   }
 }
 
+void GlucoseScreen::updateClock() {
+  const uint32_t now = millis();
+  while (now - minuteStartMs_ >= 60000) {
+    minuteStartMs_ += 60000;
+    ++minute_;
+  }
+}
+
+// Moves the frame buffer contents by (dx, dy) pixels, filling the uncovered edge with black. Content keeps at least
+// DRIFT_MAX px from the edges, so only black pixels are pushed out.
+void GlucoseScreen::shiftFrame(int dx, int dy) {
+  uint16_t *fb = canvas_->getFramebuffer();
+  const size_t rowBytes = WIDTH * sizeof(uint16_t);
+  if (dy > 0) {
+    memmove(fb + dy * WIDTH, fb, (HEIGHT - dy) * rowBytes);
+    memset(fb, 0, dy * rowBytes);
+  } else if (dy < 0) {
+    memmove(fb, fb - dy * WIDTH, (HEIGHT + dy) * rowBytes);
+    memset(fb + (HEIGHT + dy) * WIDTH, 0, -dy * rowBytes);
+  }
+  if (dx == 0) {
+    return;
+  }
+  const int n = dx > 0 ? dx : -dx;
+  for (int16_t y = 0; y < HEIGHT; ++y) {
+    uint16_t *row = fb + y * WIDTH;
+    if (dx > 0) {
+      memmove(row + n, row, (WIDTH - n) * sizeof(uint16_t));
+      memset(row, 0, n * sizeof(uint16_t));
+    } else {
+      memmove(row, row + n, (WIDTH - n) * sizeof(uint16_t));
+      memset(row + WIDTH - n, 0, n * sizeof(uint16_t));
+    }
+  }
+}
+
 void GlucoseScreen::poll() {
+  updateClock();
+  // Screens that are not redrawn, such as status screens, still drift with each minute.
+  if (ready_ && !shownKey_.empty()) {
+    const display::Offset offset = display::driftOffset(minute_);
+    if (offset != shownOffset_) {
+      shiftFrame(offset.dx - shownOffset_.dx, offset.dy - shownOffset_.dy);
+      shownOffset_ = offset;
+      canvas_->flush();
+    }
+  }
   if (!touchReady_ || millis() - lastTouchPollMs_ < TOUCH_POLL_MS) {
     return;
   }
@@ -409,11 +488,11 @@ void GlucoseScreen::drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, ui
   }
 }
 
-int16_t GlucoseScreen::graphRowFor(int16_t value, const display::GraphScale &scale, int16_t bottom) {
-  return GRAPH_TOP + DOT_INSET + display::graphY(value, scale, bottom - GRAPH_TOP - 2 * DOT_INSET);
+int16_t GlucoseScreen::graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom) {
+  return top + DOT_INSET + display::graphY(value, scale, bottom - top - 2 * DOT_INSET);
 }
 
-void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t bottom) {
+void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom) {
   const display::GraphScale scale = display::graphScale(unit_, thresholds_);
   const std::string highLabel = display::formatValue(thresholds_.high, unit_);
   const std::string lowLabel = display::formatValue(thresholds_.low, unit_);
@@ -425,12 +504,12 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
   // A zone boundary at a threshold; a threshold beyond the scale puts it at the graph's edge.
   auto boundary = [&](int16_t threshold) -> int16_t {
     if (threshold >= scale.top) {
-      return GRAPH_TOP;
+      return top;
     }
     if (threshold <= scale.bottom) {
       return bottom;
     }
-    return graphRowFor(threshold, scale, bottom);
+    return graphRowFor(threshold, scale, top, bottom);
   };
   const int16_t yVeryHigh = boundary(thresholds_.veryHigh);
   const int16_t yHigh = boundary(thresholds_.high);
@@ -441,7 +520,7 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
       canvas_->fillRect(left, from, width, to - from, zoneColor(band));
     }
   };
-  zone(GRAPH_TOP, yVeryHigh, GlucoseBand::VeryHigh);
+  zone(top, yVeryHigh, GlucoseBand::VeryHigh);
   zone(yVeryHigh, yHigh, GlucoseBand::High);
   zone(yHigh, yLow, GlucoseBand::InRange);
   zone(yLow, yUrgentLow, GlucoseBand::Low);
@@ -449,7 +528,7 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
 
   // The low and high lines, labelled with their values right of the graph.
   auto line = [&](int16_t threshold, const std::string &label, uint16_t color) {
-    const int16_t y = graphRowFor(threshold, scale, bottom);
+    const int16_t y = graphRowFor(threshold, scale, top, bottom);
     canvas_->fillRect(left, y - 1, width, 2, color);
     canvas_->setFont(FONT_SMALL);
     canvas_->setTextColor(color);
@@ -461,7 +540,7 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
 
   canvas_->setFont(FONT_SMALL);
   canvas_->setTextColor(COLOR_MUTED);
-  canvas_->setCursor(left + 6, GRAPH_TOP + 18);
+  canvas_->setCursor(left + 6, top + 18);
   canvas_->print("3H");
 
   // One dot per reading at its own time; nothing joins them, so a missing reading leaves a gap.
@@ -473,7 +552,7 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
       continue;
     }
     x += left + DOT_INSET;
-    const int16_t y = graphRowFor(display::valueInUnit(r, unit_), scale, bottom);
+    const int16_t y = graphRowFor(display::valueInUnit(r, unit_), scale, top, bottom);
     if (i + 1 == history.count) {
       canvas_->drawCircle(x, y, RING_RADIUS, COLOR_WHITE);
       canvas_->drawCircle(x, y, RING_RADIUS - 1, COLOR_WHITE);
@@ -483,15 +562,35 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
   }
 }
 
-void GlucoseScreen::flushIfChanged(const std::string &key) {
+// Shows a frame drawn at no offset: moves it to the current drift offset, then sends it to the panel.
+void GlucoseScreen::present(const std::string &key) {
   shownKey_ = key;
+  shownOffset_ = display::driftOffset(minute_);
+  shiftFrame(shownOffset_.dx, shownOffset_.dy);
   canvas_->flush();
+}
+
+// Wraps text to at most `maxLines` lines; longer text ends with `...` on the last line.
+std::vector<std::string> GlucoseScreen::limitedLines(const std::string &text, const uint8_t *font, size_t maxLines) {
+  const int16_t maxWidth = WIDTH - 2 * MARGIN;
+  auto width = [&](const std::string &s) { return textWidth(s, font); };
+  std::vector<std::string> lines = wrapLines(text, width, maxWidth);
+  if (lines.size() > maxLines) {
+    lines.resize(maxLines);
+    std::string &last = lines.back();
+    while (!last.empty() && width(last + "...") > maxWidth) {
+      last.pop_back();
+    }
+    last += "...";
+  }
+  return lines;
 }
 
 void GlucoseScreen::showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines) {
   if (!ready_) {
     return;
   }
+  updateClock();
   std::string key = "status|" + title;
   for (const auto &line : lines) {
     key += "|" + std::to_string(static_cast<int>(line.tone)) + line.text;
@@ -504,13 +603,15 @@ void GlucoseScreen::showStatus(const std::string &title, StatusTone titleTone, c
   for (const auto &line : lines) {
     y = drawWrapped(line.text, FONT_SMALL, LINE_SMALL, y, toneColor(line.tone)) + 8;
   }
-  flushIfChanged(key);
+  present(key);
 }
 
 void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   if (!ready_) {
     return;
   }
+  updateClock();
+  const bool graphOnTop = display::graphOnTop(minute_);
   // Decide what to show first, so an unchanged screen is not redrawn.
   std::string headline;  // replaces the value when there is no current reading
   std::string detail;
@@ -545,7 +646,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   const bool graph = state.clockSet && !state.history.empty();
   std::string key = "reading|" + headline + "|" + detail + "|" + valueText + "|" + std::to_string(valueColor) + "|" +
                     std::to_string(static_cast<int>(trend)) + "|" + ageText + "|" + note + "|" + state.problem + "|" +
-                    (state.problemIsFatal ? "!" : "");
+                    (state.problemIsFatal ? "!" : "") + (graphOnTop ? "|graph-on-top" : "");
   if (graph) {
     // Dots move left as time passes, so the graph is redrawn each minute and whenever the readings change.
     key += "|graph|" + std::to_string(state.nowMs / 60000) + "|" + std::to_string(state.history.count) + "|" +
@@ -556,6 +657,40 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     return;
   }
 
+  // A connection problem takes the place of a note.
+  const std::string statusText = state.problem.empty() ? note : state.problem;
+  const uint16_t statusColor =
+      !state.problem.empty() ? (state.problemIsFatal ? COLOR_RED : COLOR_YELLOW) : COLOR_MUTED;
+  const std::vector<std::string> status =
+      statusText.empty() ? std::vector<std::string>() : limitedLines(statusText, FONT_SMALL, STATUS_LINES);
+  const std::vector<std::string> details =
+      detail.empty() ? std::vector<std::string>() : limitedLines(detail, FONT_MEDIUM, DETAIL_LINES);
+
+  // Rows of the stack, measured from its top.
+  int16_t valueBaseline = 0;
+  int16_t ageBaseline = 0;
+  int16_t headlineBaseline = 0;
+  int16_t detailBaseline = 0;
+  int16_t height = 0;
+  if (!valueText.empty()) {
+    valueBaseline = VALUE_HEIGHT;
+    ageBaseline = valueBaseline + AGE_GAP + HEADING_ASCENT;
+    height = ageBaseline + HEADING_DESCENT;
+  } else {
+    headlineBaseline = HEADING_ASCENT;
+    height = headlineBaseline + HEADING_DESCENT;
+    if (!details.empty()) {
+      detailBaseline = height + DETAIL_GAP + DETAIL_ASCENT;
+      height = detailBaseline + static_cast<int16_t>(details.size() - 1) * DETAIL_LINE + DETAIL_DESCENT;
+    }
+  }
+  const int16_t statusBaseline = height + STATUS_GAP + STATUS_ASCENT;
+  if (!status.empty()) {
+    height = statusBaseline + static_cast<int16_t>(status.size() - 1) * STATUS_LINE + STATUS_DESCENT;
+  }
+  const int16_t top = graphOnTop ? HALF + CONTENT_GAP : HALF - CONTENT_GAP - height;
+  const int16_t graphTop = graphOnTop ? 0 : HALF;
+
   canvas_->fillScreen(COLOR_BLACK);
   if (!valueText.empty()) {
     const int16_t valueWidth = textWidth(valueText, FONT_VALUE);
@@ -564,34 +699,28 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     const int16_t x = (WIDTH - total) / 2;
     canvas_->setFont(FONT_VALUE);
     canvas_->setTextColor(valueColor);
-    canvas_->setCursor(x, VALUE_BASELINE);
+    canvas_->setCursor(x, top + valueBaseline);
     canvas_->print(valueText.c_str());
     if (trendWidth > 0) {
-      drawTrend(trend, x + valueWidth + ARROW_GAP, VALUE_BASELINE - VALUE_HEIGHT / 2, valueColor);
+      drawTrend(trend, x + valueWidth + ARROW_GAP, top + valueBaseline - VALUE_HEIGHT / 2, valueColor);
     }
-    drawCentered(ageText, FONT_LARGE, AGE_BASELINE, COLOR_WHITE);
-    if (!note.empty()) {
-      drawCentered(note, FONT_SMALL, NOTE_BASELINE, COLOR_MUTED);
-    }
+    drawCentered(ageText, FONT_HEADING, top + ageBaseline, COLOR_WHITE);
   } else {
-    drawCentered(headline, FONT_LARGE, HEADLINE_BASELINE, COLOR_WHITE);
-    if (!detail.empty()) {
-      drawCentered(detail, FONT_MEDIUM, DETAIL_BASELINE, COLOR_MUTED);
+    drawCentered(headline, FONT_HEADING, top + headlineBaseline, COLOR_WHITE);
+    for (size_t n = 0; n < details.size(); ++n) {
+      drawCentered(details[n], FONT_MEDIUM, top + detailBaseline + static_cast<int16_t>(n) * DETAIL_LINE, COLOR_MUTED);
     }
   }
-  // The status line sits at the bottom; the graph takes the space above it.
-  int16_t graphBottom = GRAPH_BOTTOM_MAX;
-  if (!state.problem.empty()) {
-    const auto lines = wrapLines(
-        state.problem, [&](const std::string &s) { return textWidth(s, FONT_SMALL); }, WIDTH - 2 * MARGIN);
-    const int16_t top = HEIGHT - BOTTOM_MARGIN - static_cast<int16_t>(lines.size() - 1) * LINE_SMALL;
-    drawWrapped(state.problem, FONT_SMALL, LINE_SMALL, top, state.problemIsFatal ? COLOR_RED : COLOR_YELLOW);
-    graphBottom = top - STATUS_ASCENT - STATUS_GAP;
+  canvas_->setFont(FONT_SMALL);
+  canvas_->setTextColor(statusColor);
+  for (size_t n = 0; n < status.size(); ++n) {
+    canvas_->setCursor(MARGIN, top + statusBaseline + static_cast<int16_t>(n) * STATUS_LINE);
+    canvas_->print(status[n].c_str());
   }
-  if (graph && graphBottom - GRAPH_TOP > 4 * DOT_INSET) {
-    drawGraph(state.history, state.nowMs, graphBottom);
+  if (graph) {
+    drawGraph(state.history, state.nowMs, graphTop + GRAPH_PAD, graphTop + HALF - GRAPH_PAD);
   }
-  flushIfChanged(key);
+  present(key);
 }
 
 #endif
