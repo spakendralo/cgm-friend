@@ -28,6 +28,8 @@ Must:
   A rejected login, including a locked account, stops all further logins until restart, and its error stays
     available for the screen.
   Network requests run outside the main loop, so a slow server never blocks the screen or touch.
+  While the client runs, including while it waits or has stopped logging in, it records a heartbeat at least every
+    few seconds and around each request, so a stuck client can be detected.
   Parsing of Dexcom responses, error classification and retry timing build and run on the host, without network code.
 
 Must not:
@@ -43,6 +45,8 @@ Exposes:
   @DexcomShareClient.begin
   @DexcomShareClient.poll
   @DexcomShareClient.latest
+  @DexcomShareClient.isResponsive
+  @DexcomShareClient.simulateHang
 
 Raises:
   @DexcomError

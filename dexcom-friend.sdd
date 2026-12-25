@@ -50,6 +50,7 @@ Tasks:
   [x] #1 Which Dexcom system (G6, G7, ONE+) and which account login type (username, email or phone) must be supported?
   [x] #2 Which Dexcom Share region does the owner use?
   [x] #3 List known weaknesses of the existing projects in ./docs/similar-projects.md that this project must avoid.
+  [ ] #4 Run the device unattended for 7 days: new readings keep appearing and no manual restart is needed.
 
 Done when:
   All module scenarios under ./src have been checked on the board.

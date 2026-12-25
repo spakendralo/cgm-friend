@@ -6,6 +6,7 @@ Purpose:
 Owns:
   ./glucose.h
   ./glucose.cpp
+  /test/test_glucose/test_glucose.cpp
   @GlucoseReading
   @GlucoseTrend
   @GlucoseUnit
@@ -19,3 +20,6 @@ Must:
 
 Must not:
   Depend on Dexcom Share, Wi-Fi or display code.
+
+Done when:
+  The mmol/L conversion and the reading age are covered by native tests that pass with `pio test -e native`.

@@ -1,27 +1,19 @@
 #include <Arduino.h>
-#include <Arduino_GFX_Library.h>
 #include <Wire.h>
+#include <esp_system.h>
 
 #include <ctime>
 #include <string>
+#include <sys/time.h>
+#include <vector>
 
-#include "settings/settings.h"
 #include "dexcom/dexcom.h"
+#include "display/display.h"
+#include "settings/settings.h"
 #include "wifi/wifi.h"
 
-// Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 (CO5300 display, QSPI)
-constexpr int8_t PIN_LCD_CS = 12;
-constexpr int8_t PIN_LCD_SCLK = 11;
-constexpr int8_t PIN_LCD_SDIO0 = 4;
-constexpr int8_t PIN_LCD_SDIO1 = 5;
-constexpr int8_t PIN_LCD_SDIO2 = 6;
-constexpr int8_t PIN_LCD_SDIO3 = 7;
 constexpr int PIN_I2C_SDA = 15;
 constexpr int PIN_I2C_SCL = 14;
-
-constexpr int16_t LCD_WIDTH = 368;
-constexpr int16_t LCD_HEIGHT = 448;
-constexpr uint8_t LCD_COL_OFFSET = 16;
 
 // XCA9554 / TCA9554 IO expander
 constexpr uint8_t EXPANDER_ADDR = 0x20;
@@ -31,29 +23,19 @@ constexpr uint8_t EXPANDER_STARTUP_PINS = 0b00000111;
 constexpr uint8_t EXPANDER_SD_PIN = 0b10000000;
 constexpr uint32_t SD_POWER_WAIT_MS = 3000;
 
-constexpr uint8_t BRIGHTNESS_HIGH = 255;
-constexpr uint8_t BRIGHTNESS_MEDIUM = 128;
-constexpr uint8_t BRIGHTNESS_LOW = 32;
+constexpr uint32_t SCREEN_INTERVAL_MS = 1000;
+// Longer than the worst case of one Dexcom cycle: a few requests, each with 15 s timeouts.
+constexpr uint32_t DEXCOM_RESPONSIVE_LIMIT_MS = 3UL * 60 * 1000;
+constexpr size_t MAX_PROBLEMS_SHOWN = 8;
 
-constexpr int16_t MARGIN = 16;
-constexpr uint8_t CHAR_WIDTH = 6;   // built-in font, per text size step
-constexpr uint8_t CHAR_HEIGHT = 8;
-constexpr uint32_t STATUS_INTERVAL_MS = 1000;
+const char *const NOTICE = "Not a medical device. Do not use it for treatment decisions.";
 
-Arduino_DataBus *bus = new Arduino_ESP32QSPI(
-    PIN_LCD_CS, PIN_LCD_SCLK,
-    PIN_LCD_SDIO0, PIN_LCD_SDIO1, PIN_LCD_SDIO2, PIN_LCD_SDIO3);
-
-Arduino_CO5300 *gfx = new Arduino_CO5300(
-    bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT, LCD_COL_OFFSET, 0, 0, 0);
-
-bool displayReady = false;
-bool settingsOk = false;
+GlucoseScreen screen;
 WifiConnection wifi;
 DexcomShareClient dexcomClient;
+bool settingsOk = false;
 Settings dexcomSettings;  // kept until the clock is set and the client starts
 bool dexcomStarted = false;
-int16_t statusY = 0;  // top of the live status lines on the settings-loaded screen
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
   Wire.beginTransmission(EXPANDER_ADDR);
@@ -72,7 +54,7 @@ int expanderRead(uint8_t reg) {
 }
 
 // Waveshare V2 startup: pins 0-2 LOW, 20 ms, HIGH, and pin 7 HIGH for the microSD card.
-// Must run before gfx->begin(): pulsing pins 0-2 blanks a display that is already running.
+// Must run before the display starts: pulsing pins 0-2 blanks a display that is already running.
 bool runExpanderStartup() {
   const int config = expanderRead(EXPANDER_REG_CONFIG);
   const int output = expanderRead(EXPANDER_REG_OUTPUT);
@@ -88,176 +70,31 @@ bool runExpanderStartup() {
   return ok && expanderWrite(EXPANDER_REG_OUTPUT, out);
 }
 
-uint8_t brightnessLevel(Settings::Brightness brightness) {
-  switch (brightness) {
-    case Settings::Brightness::High: return BRIGHTNESS_HIGH;
-    case Settings::Brightness::Medium: return BRIGHTNESS_MEDIUM;
-    case Settings::Brightness::Low: return BRIGHTNESS_LOW;
-  }
-  return BRIGHTNESS_LOW;
+void showInstructions(const char *reason) {
+  screen.showStatus(reason, StatusTone::Warning,
+                    {
+                        {"Create dexcom-friend.cfg in the root of a FAT microSD card, one key=value per line:"},
+                        {"wifi_ssid, wifi_password, dexcom_username, dexcom_password", StatusTone::Accent},
+                        {"Optional: dexcom_region (us/ous/jp), unit (mgdl/mmol), urgent_low, low, high, very_high, "
+                         "brightness (high/medium/low)",
+                         StatusTone::Muted},
+                        {"Then insert the card and restart."},
+                        {NOTICE, StatusTone::Notice},
+                    });
 }
 
-// Draws text word-wrapped to the screen width and returns the y below it.
-int16_t drawWrapped(const std::string &text, int16_t y, uint8_t size, uint16_t color) {
-  const size_t maxChars = (LCD_WIDTH - 2 * MARGIN) / (CHAR_WIDTH * size);
-  const int16_t lineHeight = CHAR_HEIGHT * size + 4;
-  gfx->setTextSize(size);
-  gfx->setTextColor(color);
-  size_t pos = 0;
-  while (pos < text.size()) {
-    size_t len = text.size() - pos;
-    if (len > maxChars) {
-      len = maxChars;
-      const size_t space = text.rfind(' ', pos + maxChars);
-      if (space != std::string::npos && space > pos) {
-        len = space - pos;
-      }
-    }
-    gfx->setCursor(MARGIN, y);
-    gfx->print(text.substr(pos, len).c_str());
-    y += lineHeight;
-    pos += len;
-    while (pos < text.size() && text[pos] == ' ') {
-      ++pos;
-    }
+void showProblems(const SettingsResult &result) {
+  std::vector<StatusLine> lines;
+  for (size_t i = 0; i < result.problems.size() && i < MAX_PROBLEMS_SHOWN; ++i) {
+    lines.push_back({result.problems[i].where + ": " + result.problems[i].reason});
   }
-  return y;
-}
-
-int16_t drawNotice(int16_t y) {
-  return drawWrapped("Not a medical device. Do not use it for treatment decisions.", y + 8, 2, RGB565_ORANGE);
-}
-
-void drawMessage(const char *title, const char *line) {
-  gfx->fillScreen(RGB565_BLACK);
-  int16_t y = drawWrapped(title, 40, 3, RGB565_WHITE);
-  drawWrapped(line, y + 8, 2, RGB565_LIGHTGREY);
-}
-
-void drawInstructions(const char *reason) {
-  gfx->fillScreen(RGB565_BLACK);
-  int16_t y = drawWrapped(reason, 24, 3, RGB565_YELLOW);
-  y = drawWrapped("Create dexcom-friend.cfg in the root of a FAT microSD card, one key=value per line:", y + 6, 2,
-                  RGB565_WHITE);
-  y = drawWrapped("wifi_ssid, wifi_password, dexcom_username, dexcom_password", y + 4, 2, RGB565_CYAN);
-  y = drawWrapped("Optional: dexcom_region (us/ous/jp), unit (mgdl/mmol), urgent_low, low, high, very_high, "
-                  "brightness (high/medium/low)",
-                  y + 4, 2, RGB565_LIGHTGREY);
-  y = drawWrapped("Then insert the card and restart.", y + 4, 2, RGB565_WHITE);
-  drawNotice(y);
-}
-
-void drawProblems(const SettingsResult &result) {
-  gfx->fillScreen(RGB565_BLACK);
-  int16_t y = drawWrapped("Settings file problems", 24, 3, RGB565_RED);
-  const int16_t lastProblemY = LCD_HEIGHT - 120;
-  size_t shown = 0;
-  for (const auto &problem : result.problems) {
-    if (y > lastProblemY) {
-      break;
-    }
-    y = drawWrapped(problem.where + ": " + problem.reason, y + 4, 2, RGB565_WHITE);
-    ++shown;
+  if (result.problems.size() > MAX_PROBLEMS_SHOWN) {
+    lines.push_back(
+        {"... and " + std::to_string(result.problems.size() - MAX_PROBLEMS_SHOWN) + " more", StatusTone::Muted});
   }
-  if (shown < result.problems.size()) {
-    y = drawWrapped("... and " + std::to_string(result.problems.size() - shown) + " more", y + 4, 2,
-                    RGB565_LIGHTGREY);
-  }
-  y = drawWrapped("Edit dexcom-friend.cfg and restart.", y + 8, 2, RGB565_CYAN);
-  drawNotice(y);
-}
-
-void drawSettingsLoaded(const Settings &settings) {
-  gfx->fillScreen(RGB565_BLACK);
-  int16_t y = drawWrapped("Settings loaded", 40, 3, RGB565_GREEN);
-  statusY = drawWrapped("Network: " + settings.wifiSsid, y + 8, 2, RGB565_WHITE) + 8;
-}
-
-std::string wifiStatusText() {
-  if (wifi.isConnected()) {
-    return "Wi-Fi: connected";
-  }
-  const std::string reason = wifi.reason();
-  return reason.empty() ? "Wi-Fi: connecting..." : "Wi-Fi: " + reason + ", retrying";
-}
-
-std::string clockStatusText() {
-  if (!wifi.isTimeSet()) {
-    return "Clock: waiting for the time";
-  }
-  const time_t now = time(nullptr);
-  struct tm utc;
-  gmtime_r(&now, &utc);
-  char text[40];
-  strftime(text, sizeof(text), "Clock: %Y-%m-%d %H:%M:%S UTC", &utc);
-  return text;
-}
-
-const char *trendName(GlucoseTrend trend) {
-  switch (trend) {
-    case GlucoseTrend::None: return "no trend";
-    case GlucoseTrend::DoubleUp: return "rising fast";
-    case GlucoseTrend::SingleUp: return "rising";
-    case GlucoseTrend::FortyFiveUp: return "rising slowly";
-    case GlucoseTrend::Flat: return "steady";
-    case GlucoseTrend::FortyFiveDown: return "falling slowly";
-    case GlucoseTrend::SingleDown: return "falling";
-    case GlucoseTrend::DoubleDown: return "falling fast";
-    case GlucoseTrend::NotComputable: return "trend unknown";
-    case GlucoseTrend::RateOutOfRange: return "rate out of range";
-  }
-  return "";
-}
-
-// Temporary Dexcom line until the display module draws the glucose screen.
-std::string dexcomStatusText() {
-  const DexcomStatus &status = dexcomClient.latest();
-  if (status.loginStopped) {
-    return "Dexcom: " + status.error.reason + ". Fix the settings file and restart.";
-  }
-  std::string text = "Dexcom: ";
-  if (status.hasReading) {
-    text += std::to_string(status.reading.mgdl) + " mg/dL, " + trendName(status.reading.trend);
-    if (wifi.isTimeSet()) {
-      const int64_t ageMs = static_cast<int64_t>(time(nullptr)) * 1000 - status.reading.timestampMs;
-      text += ", " + std::to_string(ageMs / 60000) + " min ago";
-    }
-    if (status.error.kind != DexcomError::Kind::None) {
-      text += " (" + status.error.reason + ")";
-    } else if (status.noNewerReading) {
-      text += " (no newer reading yet)";
-    }
-    return text;
-  }
-  if (status.error.kind != DexcomError::Kind::None) {
-    return text + status.error.reason;
-  }
-  return text + (wifi.isTimeSet() ? "logging in..." : "waiting for the clock");
-}
-
-uint16_t dexcomStatusColor() {
-  const DexcomStatus &status = dexcomClient.latest();
-  if (status.loginStopped) {
-    return RGB565_RED;
-  }
-  return status.hasReading && status.error.kind == DexcomError::Kind::None ? RGB565_GREEN : RGB565_YELLOW;
-}
-
-// Redraws the Wi-Fi, clock and Dexcom lines, and logs Wi-Fi changes to serial.
-void updateStatus() {
-  static std::string lastWifi;
-  const std::string wifiText = wifiStatusText();
-  if (wifiText != lastWifi) {
-    lastWifi = wifiText;
-    Serial.println(wifiText.c_str());
-  }
-  if (!displayReady) {
-    return;
-  }
-  gfx->fillRect(0, statusY, LCD_WIDTH, LCD_HEIGHT - statusY, RGB565_BLACK);
-  int16_t y = drawWrapped(wifiText, statusY, 2, wifi.isConnected() ? RGB565_GREEN : RGB565_YELLOW);
-  y = drawWrapped(clockStatusText(), y + 4, 2, wifi.isTimeSet() ? RGB565_GREEN : RGB565_YELLOW);
-  drawWrapped(dexcomStatusText(), y + 4, 2, dexcomStatusColor());
+  lines.push_back({"Edit dexcom-friend.cfg and restart.", StatusTone::Accent});
+  lines.push_back({NOTICE, StatusTone::Notice});
+  screen.showStatus("Settings file problems", StatusTone::Error, lines);
 }
 
 // Serial output never includes setting values, only status and problem key names.
@@ -274,18 +111,102 @@ void logSettingsResult(const SettingsResult &result) {
   }
 }
 
-void showSettingsResult(const SettingsResult &result) {
-  switch (result.status) {
-    case SettingsStatus::Ok: drawSettingsLoaded(result.settings); break;
-    case SettingsStatus::NoCard: drawInstructions("No microSD card"); break;
-    case SettingsStatus::NoFile: drawInstructions("No settings file"); break;
-    case SettingsStatus::ReadError: drawInstructions("Settings file unreadable"); break;
-    case SettingsStatus::Invalid: drawProblems(result); break;
+std::string wifiStatusText() {
+  if (wifi.isConnected()) {
+    return "Wi-Fi: connected";
+  }
+  const std::string reason = wifi.reason();
+  return reason.empty() ? "Wi-Fi: connecting..." : "Wi-Fi: " + reason + ", retrying";
+}
+
+// Collects what the glucose screen shows. The most important connection problem gets the status line.
+GlucoseScreenState screenState() {
+  GlucoseScreenState state;
+  state.clockSet = wifi.isTimeSet();
+  if (state.clockSet) {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    state.nowMs = static_cast<int64_t>(tv.tv_sec) * 1000 + tv.tv_usec / 1000;
+  }
+  const DexcomStatus &dexcom = dexcomClient.latest();
+  state.hasReading = dexcom.hasReading;
+  state.reading = dexcom.reading;
+  state.noNewerReading = dexcom.noNewerReading;
+
+  if (dexcom.loginStopped) {
+    state.problem = "Dexcom " + dexcom.error.reason + ". Fix dexcom-friend.cfg and restart.";
+    state.problemIsFatal = true;
+  } else if (!wifi.isConnected()) {
+    state.problem = wifiStatusText();
+  } else if (dexcom.error.kind != DexcomError::Kind::None) {
+    state.problem = "Dexcom: " + dexcom.error.reason;
+  } else if (state.clockSet && !dexcom.hasReading) {
+    state.problem = "Dexcom: logging in...";
+  }
+  return state;
+}
+
+void logWifiChanges() {
+  static std::string last;
+  const std::string text = wifiStatusText();
+  if (text != last) {
+    last = text;
+    Serial.println(text.c_str());
+  }
+}
+
+const char *resetReasonText(esp_reset_reason_t reason) {
+  switch (reason) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_EXT: return "reset pin";
+    case ESP_RST_SW: return "software restart";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "other watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_USB: return "USB";
+    default: return "other";
+  }
+}
+
+// Test aid for the automatic restart: `hang` stops the main loop, `hang dexcom` stops the Dexcom task.
+void handleSerialCommands() {
+  static std::string line;
+  while (Serial.available() > 0) {
+    const char c = static_cast<char>(Serial.read());
+    if (c != '\n' && c != '\r') {
+      if (line.size() < 32) {
+        line += c;
+      }
+      continue;
+    }
+    if (line == "hang") {
+      Serial.println("Hanging the main loop on purpose; the watchdog should restart the device in about 5 s");
+      Serial.flush();
+      for (;;) {
+      }
+    }
+    if (line == "hang dexcom") {
+      Serial.println("Stopping the Dexcom task on purpose; the device should restart within 3 min");
+      dexcomClient.simulateHang();
+    }
+    line.clear();
+  }
+}
+
+// The Dexcom task runs outside the loop watchdog, so the loop restarts the device if the task stops responding.
+void checkDexcomResponsive() {
+  if (dexcomStarted && !dexcomClient.isResponsive(millis(), DEXCOM_RESPONSIVE_LIMIT_MS)) {
+    Serial.println("Dexcom client stopped responding, restarting");
+    Serial.flush();
+    esp_restart();
   }
 }
 
 void setup() {
   Serial.begin(115200);
+  Serial.printf("dexcom-friend starting, last reset: %s\n", resetReasonText(esp_reset_reason()));
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   const bool expanderOk = runExpanderStartup();
@@ -294,13 +215,8 @@ void setup() {
     Serial.println("IO expander did not answer");
   }
 
-  displayReady = gfx->begin();
-  if (!displayReady) {
-    Serial.println("Display init failed");
-  } else {
-    gfx->setBrightness(BRIGHTNESS_LOW);
-    drawMessage("dexcom-friend", "Reading settings...");
-  }
+  screen.begin();
+  screen.showStatus("dexcom-friend", StatusTone::Normal, {{"Reading settings...", StatusTone::Muted}});
 
   // Waveshare's SD example waits 3 s after setting expander pin 7 HIGH before mounting the card.
   while (millis() - sdPowerOnMs < SD_POWER_WAIT_MS) {
@@ -309,22 +225,31 @@ void setup() {
   const SettingsResult result = Settings::load();
   logSettingsResult(result);
 
-  if (displayReady) {
-    if (result.status == SettingsStatus::Ok) {
-      gfx->setBrightness(brightnessLevel(result.settings.brightness));
-    }
-    showSettingsResult(result);
+  switch (result.status) {
+    case SettingsStatus::Ok: break;
+    case SettingsStatus::NoCard: showInstructions("No microSD card"); break;
+    case SettingsStatus::NoFile: showInstructions("No settings file"); break;
+    case SettingsStatus::ReadError: showInstructions("Settings file unreadable"); break;
+    case SettingsStatus::Invalid: showProblems(result); break;
   }
 
   settingsOk = result.status == SettingsStatus::Ok;
   if (settingsOk) {
+    screen.applySettings(result.settings);
+    screen.showReading(screenState());
     wifi.begin(result.settings);
     dexcomSettings = result.settings;
   }
+
+  // From here on, the core resets the watchdog after every loop() pass; a stuck loop restarts the device.
+  enableLoopWDT();
 }
 
 void loop() {
-  static uint32_t lastStatusMs = 0;
+  static uint32_t lastScreenMs = 0;
+  handleSerialCommands();
+  checkDexcomResponsive();
+  screen.poll();
   if (settingsOk) {
     wifi.poll();
     // Certificate checks need the date, so the client starts after the first NTP sync of this startup.
@@ -333,11 +258,12 @@ void loop() {
       dexcomClient.begin(dexcomSettings);
       dexcomSettings = Settings();
     }
-    dexcomClient.poll();
+    const bool changed = dexcomClient.poll();
     const uint32_t now = millis();
-    if (now - lastStatusMs >= STATUS_INTERVAL_MS) {
-      lastStatusMs = now;
-      updateStatus();
+    if (changed || now - lastScreenMs >= SCREEN_INTERVAL_MS) {
+      lastScreenMs = now;
+      logWifiChanges();
+      screen.showReading(screenState());
     }
   }
   delay(10);

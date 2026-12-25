@@ -1,0 +1,99 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../glucose/glucose.h"
+#include "../settings/settings.h"
+
+enum class GlucoseBand { UrgentLow, Low, InRange, High, VeryHigh };
+
+// Display logic without display or touch code, so it builds on the host.
+namespace display {
+
+constexpr int64_t STALE_AFTER_MS = 15LL * 60 * 1000;
+constexpr uint8_t BRIGHTNESS_LEVELS[] = {255, 128, 32, 0};  // high, medium, low, off
+constexpr size_t BRIGHTNESS_COUNT = sizeof(BRIGHTNESS_LEVELS);
+
+// The value as drawn: whole mg/dL, or tenths of mmol/L, the same scale as @Settings thresholds.
+int16_t valueInUnit(const GlucoseReading &reading, GlucoseUnit unit);
+
+// A value equal to a threshold falls in the band nearer to in range.
+GlucoseBand bandFor(int16_t value, const Settings::Thresholds &thresholds);
+
+// `123` for mg/dL, `6,8` for mmol/L. Never a unit label.
+std::string formatValue(int16_t value, GlucoseUnit unit);
+
+// `just now`, `3 min ago`, `2 h 5 min ago`.
+std::string formatAge(int64_t ageMs);
+
+bool isStale(int64_t ageMs);
+
+size_t brightnessStart(Settings::Brightness brightness);
+
+// The next step of the cycle high, medium, low, off; after off it starts again at high.
+size_t nextBrightness(size_t index);
+
+}  // namespace display
+
+// Everything the glucose screen shows. The main loop fills it from the other modules.
+struct GlucoseScreenState {
+  bool clockSet = false;
+  int64_t nowMs = 0;  // Unix epoch milliseconds, valid when clockSet
+  bool hasReading = false;
+  GlucoseReading reading;
+  bool noNewerReading = false;
+  std::string problem;        // a connection problem with its reason, or empty
+  bool problemIsFatal = false;  // the problem needs the owner to act, for example a rejected login
+};
+
+enum class StatusTone { Normal, Muted, Accent, Warning, Error, Notice };
+
+struct StatusLine {
+  std::string text;
+  StatusTone tone = StatusTone::Normal;
+};
+
+#ifdef ARDUINO
+
+class Arduino_Canvas;
+class Arduino_CO5300;
+
+// Draws the glucose screen and status screens, and steps the brightness on each tap.
+class GlucoseScreen {
+ public:
+  // Starts the panel, the PSRAM frame buffer and touch. Wire must already run on the touch I2C pins.
+  bool begin();
+
+  // Unit, thresholds and the starting brightness.
+  void applySettings(const Settings &settings);
+
+  void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
+  void showReading(const GlucoseScreenState &state);
+
+  // Call from the main loop: reads touch and steps the brightness on each new tap.
+  void poll();
+
+ private:
+  void flushIfChanged(const std::string &key);
+  int16_t drawWrapped(const std::string &text, const uint8_t *font, int16_t lineHeight, int16_t y, uint16_t color);
+  void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
+  void drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, uint16_t color);
+  int16_t textWidth(const std::string &text, const uint8_t *font);
+  void setBrightnessIndex(size_t index);
+
+  Arduino_CO5300 *panel_ = nullptr;
+  Arduino_Canvas *canvas_ = nullptr;
+  bool ready_ = false;
+  bool touchReady_ = false;
+  bool wasPressed_ = false;
+  uint32_t lastTouchPollMs_ = 0;
+  size_t brightnessIndex_ = 2;  // low
+  GlucoseUnit unit_ = GlucoseUnit::MgDl;
+  Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
+  std::string shownKey_;
+};
+
+#endif

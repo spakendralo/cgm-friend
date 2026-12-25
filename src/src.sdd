@@ -20,9 +20,15 @@ Must:
   The display can show a status message before any network connection exists.
   No module blocks the main loop for more than about 1 second, so the screen and touch stay responsive.
   Pins are defined as constants in the firmware and not taken from the board variant.
+  The main loop is watched by the task watchdog: if it stops running for about 5 seconds, the device restarts.
+  If the Dexcom client stops responding for 3 minutes, the device logs it and restarts.
+  The reason for the last reset, such as power on, crash or watchdog, is printed to serial at startup.
+  Typing `hang` on the serial port stops the main loop on purpose, and `hang dexcom` stops the Dexcom task, so the
+    automatic restart can be tested.
 
 Must not:
   Let the display module call Dexcom Share or Wi-Fi code directly.
 
 Done when:
   The firmware boots to a status screen with no settings stored.
+  A deliberate hang of the main loop and of the Dexcom task each leads to an automatic restart, checked on the board.

@@ -9,6 +9,7 @@ References:
 Owns:
   ./display.h
   ./display.cpp
+  /test/test_display/test_display.cpp
   @GlucoseScreen
 
 Must:
@@ -16,7 +17,11 @@ Must:
   The trend is shown as an arrow next to the value.
   The age of the reading is shown, for example `3 min ago`.
   The value is coloured by band: urgent low, low, in range, high or very high, using thresholds from @Settings.
-  Each band has its own distinct colour.
+  Each band has its own distinct colour: urgent low red, low orange, in range green, high yellow, very high magenta.
+  The value and the trend arrow sit side by side in the middle, the age below them, and connection problems on a
+    status line at the bottom.
+  Each screen update appears at once, without visible partial drawing. The frame buffer is in PSRAM.
+  Status screens show a title and wrapped text, such as the settings instructions and settings problems.
   The band is chosen by comparing the value as drawn, in the chosen unit, with the thresholds in that unit.
   A value below `low` is low, below `urgent_low` is urgent low, above `high` is high and above `very_high` is very
     high. A value equal to a threshold falls in the band nearer to in range.
@@ -30,6 +35,8 @@ Must:
   Each tap steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
   A tap while the display is off starts the cycle again at high.
   After startup the brightness is the level from @Settings.
+  Band choice, value formatting, age text, the stale rule and the brightness cycle build and run on the host,
+    without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -40,16 +47,21 @@ Depends on:
   @Settings
   @Arduino_CO5300
   @TouchDrvCST
+  @U8g2 fonts, drawn through @Arduino_GFX
 
 Exposes:
   @GlucoseScreen.showReading
   @GlucoseScreen.showStatus
 
 Tasks:
-  [ ] #1 Lay out the main glucose screen.
+  [x] #1 Lay out the main glucose screen.
   [ ] #2 Add the stale-data state.
-  [ ] #3 Add touch handling for brightness.
+  [x] #3 Add touch handling for brightness.
   [x] #4 Which touch library should drive the CST820? SensorLib 0.5.2, `TouchDrvCST.hpp`.
+
+Done when:
+  Band choice, value formatting, age text, the stale rule and the brightness cycle are covered by native tests that
+    pass with `pio test -e native`.
 
 Scenario: stale reading
   Given the last reading is 16 minutes old

@@ -79,6 +79,7 @@ touch.disableAutoSleep();
   - `moononournation/GFX Library for Arduino@1.7.0`
   - `lewisxhe/SensorLib@0.5.2`: CST820 touch, through `TouchDrvCST.hpp`
   - `bblanchon/ArduinoJson@7.4.3`: Dexcom Share requests and responses
+  - `olikraus/U8g2@2.36.18`: only its font data, drawn through Arduino_GFX's U8g2 font support
 - Build/upload from the command line: `pio run`, `pio run -t upload`, `pio device monitor`.
 - Reference examples: https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8, V2 sketches are in `examples/arduino/examples/V2_*` (moved from `examples/arduino-v2/`).
 
