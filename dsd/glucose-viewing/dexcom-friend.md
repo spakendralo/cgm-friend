@@ -143,6 +143,16 @@ below describes the target state.
       SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-16`
 
+- **FR-15 - MUST:** When the last attempt to fetch brought no new reading, whatever the cause, a blinking no-entry sign,
+  a red disc with a white bar, takes the place of the trend arrow. The value stays steady in its band colour (`FR-5`).
+  The sign follows the result of the attempt, not the age of the reading, and goes away with the next new reading, or
+  when the reading becomes stale and is replaced (`FR-4`). It blinks 1 s on and 1 s off, by day and by night.
+    - **Source:** ISSUE-19 (show that the value may be out of date before it is stale, and stop showing a trend that
+      may no longer be true); owner decisions, 2026-12-26 (no-entry sign, no separate time limit, blink rate, also at
+      night)
+    - **Realized by:** SpecDD /src/display/display.sdd
+    - **Verified by:** `AC-17`
+
 ## Quality Requirements
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
@@ -371,6 +381,9 @@ over NTP (`DEC-7`).
   about 1.5 s, and a swipe to the left as seen by the viewer still selects the longer window. Tipping it over for
   under a second, or laying it flat, leaves the picture as it was. With `rotation=180` the picture is upside down
   whatever the position.
+- **AC-17:** With the Wi-Fi switched off, the next attempt to fetch replaces the trend arrow with a no-entry sign that
+  blinks evenly, while the value stays steady in the same colour and place. After the Wi-Fi is back, the next new
+  reading brings the arrow back. If no reading arrives, the sign disappears together with the value (`AC-4`).
 
 ## Risks
 

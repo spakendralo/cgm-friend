@@ -50,6 +50,25 @@ bool isStale(int64_t ageMs) {
   return ageMs > STALE_AFTER_MS;
 }
 
+bool showsNoEntry(const GlucoseScreenState &state) {
+  return state.clockSet && state.hasReading && !isStale(state.reading.ageMs(state.nowMs)) &&
+         (state.noNewerReading || state.attemptFailed);
+}
+
+bool Blink::update(uint32_t nowMillis, bool active) {
+  if (!active || !active_) {
+    active_ = active;
+    visible_ = active;
+    phaseStartMs_ = nowMillis;
+    return visible_;
+  }
+  while (nowMillis - phaseStartMs_ >= BLINK_MS) {
+    phaseStartMs_ += BLINK_MS;
+    visible_ = !visible_;
+  }
+  return visible_;
+}
+
 std::string formatClock(int64_t nowMs, int16_t offsetMinutes) {
   const int64_t localMinutes = nowMs / 60000 - (nowMs % 60000 < 0 ? 1 : 0) + offsetMinutes;
   const int64_t minuteOfDay = ((localMinutes % 1440) + 1440) % 1440;
@@ -321,9 +340,12 @@ constexpr int16_t HALF = HEIGHT / 2;
 // measured from the top of the stack.
 constexpr int16_t CONTENT_GAP = 12;
 constexpr int16_t VALUE_HEIGHT = 92;       // the value glyphs, all above the baseline
-constexpr int16_t ARROW_GAP = 18;
+constexpr int16_t ARROW_GAP = 18;          // between the value's last digit and the arrow or no-entry sign
 constexpr int16_t ARROW_BOX = 70;
 constexpr int16_t DOUBLE_ARROW_BOX = 104;
+constexpr int16_t NO_ENTRY_RADIUS = 33;    // the sign is as wide as an arrow is long, inside ARROW_BOX
+constexpr int16_t NO_ENTRY_BAR_WIDTH = 46;
+constexpr int16_t NO_ENTRY_BAR_HEIGHT = 14;
 constexpr int16_t AGE_GAP = 10;            // between the value and the age
 constexpr int16_t HEADING_ASCENT = 30;     // FONT_HEADING, used for the age and the headlines
 constexpr int16_t HEADING_DESCENT = 8;
@@ -572,6 +594,10 @@ void GlucoseScreen::poll() {
       canvas_->flush();
     }
   }
+  // Blinks from here rather than with the main loop's screen updates, which are not exactly 1 s apart.
+  if (noEntry_ && shownKey_.rfind("reading|", 0) == 0 && blink_.update(millis(), true) != noEntryVisible_) {
+    showReading(state_);
+  }
   if (!touchReady_ || millis() - lastTouchPollMs_ < TOUCH_POLL_MS) {
     return;
   }
@@ -615,12 +641,15 @@ void GlucoseScreen::handleTouch(display::Touch t) {
   }
 }
 
-int16_t GlucoseScreen::textWidth(const std::string &text, const uint8_t *font) {
+int16_t GlucoseScreen::textWidth(const std::string &text, const uint8_t *font, int16_t *left) {
   canvas_->setFont(font);
   canvas_->setTextSize(1);
   int16_t x1, y1;
   uint16_t w, h;
   canvas_->getTextBounds(text.c_str(), 0, 0, &x1, &y1, &w, &h);
+  if (left != nullptr) {
+    *left = x1;
+  }
   return static_cast<int16_t>(w);
 }
 
@@ -693,6 +722,13 @@ void GlucoseScreen::drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, ui
     canvas_->setCursor(x + (ARROW_BOX - w) / 2, centerY + 12);
     canvas_->print("?");
   }
+}
+
+void GlucoseScreen::drawNoEntry(int16_t x, int16_t centerY) {
+  const int16_t centerX = x + ARROW_BOX / 2;
+  canvas_->fillCircle(centerX, centerY, NO_ENTRY_RADIUS, COLOR_RED);
+  canvas_->fillRect(centerX - NO_ENTRY_BAR_WIDTH / 2, centerY - NO_ENTRY_BAR_HEIGHT / 2, NO_ENTRY_BAR_WIDTH,
+                    NO_ENTRY_BAR_HEIGHT, COLOR_WHITE);
 }
 
 int16_t GlucoseScreen::graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom) {
@@ -857,6 +893,8 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     }
   }
 
+  noEntry_ = display::showsNoEntry(state);
+  noEntryVisible_ = blink_.update(millis(), noEntry_);
   const GlucoseTrend trend = valueText.empty() ? GlucoseTrend::None : state.reading.trend;
   // The clock follows the device's clock, so the key changes, and the screen is redrawn, every minute.
   const std::string clock =
@@ -865,7 +903,8 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   const bool graph = state.clockSet && !state.history.empty();
   std::string key = "reading|" + headline + "|" + detail + "|" + valueText + "|" + std::to_string(valueColor) + "|" +
                     std::to_string(static_cast<int>(trend)) + "|" + clock + "|" + ageText + "|" + note + "|" + state.problem + "|" +
-                    (state.problemIsFatal ? "!" : "") + (graphOnTop ? "|graph-on-top" : "");
+                    (state.problemIsFatal ? "!" : "") + (graphOnTop ? "|graph-on-top" : "") +
+                    (noEntry_ ? (noEntryVisible_ ? "|no-entry" : "|no-entry-hidden") : "");
   if (graph) {
     // Dots move left as time passes, so the graph is redrawn each minute and whenever the readings change.
     key += "|graph|" + std::to_string(window_) + "|" + std::to_string(state.nowMs / 60000) + "|" + std::to_string(state.history.count) + "|" +
@@ -914,16 +953,24 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
 
   canvas_->fillScreen(COLOR_BLACK);
   if (!valueText.empty()) {
-    const int16_t valueWidth = textWidth(valueText, FONT_VALUE);
-    const int16_t trendWidth = trendBoxWidth(trend);
+    // The font leaves up to 19 px before a digit, most before a `1`. Without taking that off, the value would run
+    // into the gap before the arrow.
+    int16_t valueLeft;
+    const int16_t valueWidth = textWidth(valueText, FONT_VALUE, &valueLeft);
+    // The sign keeps its space while it is hidden, so the value does not move.
+    const int16_t trendWidth = noEntry_ ? ARROW_BOX : trendBoxWidth(trend);
     const int16_t total = valueWidth + (trendWidth > 0 ? ARROW_GAP + trendWidth : 0);
     const int16_t x = (WIDTH - total) / 2;
     canvas_->setFont(FONT_VALUE);
     canvas_->setTextColor(valueColor);
-    canvas_->setCursor(x, top + valueBaseline);
+    canvas_->setCursor(x - valueLeft, top + valueBaseline);
     canvas_->print(valueText.c_str());
-    if (trendWidth > 0) {
-      drawTrend(trend, x + valueWidth + ARROW_GAP, top + valueBaseline - VALUE_HEIGHT / 2, valueColor);
+    const int16_t trendX = x + valueWidth + ARROW_GAP;
+    const int16_t trendY = top + valueBaseline - VALUE_HEIGHT / 2;
+    if (noEntryVisible_) {
+      drawNoEntry(trendX, trendY);
+    } else if (!noEntry_ && trendWidth > 0) {
+      drawTrend(trend, trendX, trendY, valueColor);
     }
     // The age row: the clock, a gap and the age, centred together.
     const int16_t clockWidth = textWidth(clock, FONT_HEADING);
