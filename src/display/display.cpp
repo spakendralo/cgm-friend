@@ -58,21 +58,94 @@ std::string formatClock(int64_t nowMs, int16_t offsetMinutes) {
   return text;
 }
 
-std::string clockText(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history) {
+bool localOffsetMinutes(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history,
+                        int16_t &offsetMinutes) {
   if (!clockSet) {
-    return "--:--";
+    return false;
   }
   if (zone != nullptr) {
     const int64_t nowSec = nowMs / 1000 - (nowMs % 1000 < 0 ? 1 : 0);
-    return formatClock(nowMs, zone->offsetMinutesAt(nowSec));
+    offsetMinutes = zone->offsetMinutesAt(nowSec);
+    return true;
   }
   for (size_t i = history.count; i > 0; --i) {
     const GlucoseReading &r = history.readings[i - 1];
     if (r.hasUtcOffset) {
-      return formatClock(nowMs, r.utcOffsetMinutes);
+      offsetMinutes = r.utcOffsetMinutes;
+      return true;
     }
   }
-  return "--:--";
+  return false;
+}
+
+std::string clockText(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history) {
+  int16_t offset;
+  if (!localOffsetMinutes(clockSet, nowMs, zone, history, offset)) {
+    return "--:--";
+  }
+  return formatClock(nowMs, offset);
+}
+
+bool isNight(uint16_t minuteOfDay, uint16_t nightStart, uint16_t nightEnd) {
+  if (nightStart <= nightEnd) {
+    return minuteOfDay >= nightStart && minuteOfDay < nightEnd;
+  }
+  return minuteOfDay >= nightStart || minuteOfDay < nightEnd;
+}
+
+DayPart dayPart(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history, uint16_t nightStart,
+                uint16_t nightEnd) {
+  int16_t offset;
+  if (!localOffsetMinutes(clockSet, nowMs, zone, history, offset)) {
+    return DayPart::Unknown;
+  }
+  const int64_t localMinutes = nowMs / 60000 - (nowMs % 60000 < 0 ? 1 : 0) + offset;
+  const auto minuteOfDay = static_cast<uint16_t>(((localMinutes % 1440) + 1440) % 1440);
+  return isNight(minuteOfDay, nightStart, nightEnd) ? DayPart::Night : DayPart::Day;
+}
+
+void IdleTimer::begin(uint8_t hours, uint32_t nowMillis) {
+  limitMs_ = static_cast<uint32_t>(hours) * 60 * 60 * 1000;
+  daytimeMs_ = 0;
+  lastMillis_ = nowMillis;
+  off_ = false;
+}
+
+size_t IdleTimer::update(uint32_t nowMillis, DayPart part, size_t brightness) {
+  const uint32_t elapsed = nowMillis - lastMillis_;  // unsigned, so a `millis()` wrap gives the right difference
+  lastMillis_ = nowMillis;
+  if (off_) {
+    if (part != DayPart::Night) {
+      return brightness;
+    }
+    off_ = false;
+    daytimeMs_ = 0;
+    return restore_;
+  }
+  if (limitMs_ == 0) {
+    return brightness;
+  }
+  if (part == DayPart::Day) {
+    daytimeMs_ = elapsed >= limitMs_ - daytimeMs_ ? limitMs_ : daytimeMs_ + elapsed;
+  }
+  // Only a display that is on is turned off; one turned off by tapping stays as it is.
+  if (daytimeMs_ >= limitMs_ && brightness != BRIGHTNESS_OFF) {
+    off_ = true;
+    restore_ = brightness;
+    return BRIGHTNESS_OFF;
+  }
+  return brightness;
+}
+
+bool IdleTimer::touched(uint32_t nowMillis, size_t &brightness) {
+  lastMillis_ = nowMillis;
+  daytimeMs_ = 0;
+  if (!off_) {
+    return false;
+  }
+  off_ = false;
+  brightness = restore_;
+  return true;
 }
 
 size_t brightnessStart(Settings::Brightness brightness) {
@@ -407,6 +480,9 @@ void GlucoseScreen::applySettings(const Settings &settings) {
   thresholds_ = settings.thresholds;
   hasZone_ = settings.hasTimeZone;
   zone_ = settings.timeZone;
+  nightStart_ = settings.nightStartMinute;
+  nightEnd_ = settings.nightEndMinute;
+  idle_.begin(settings.idleOffHours, millis());
   setBrightnessIndex(display::brightnessStart(settings.brightness));
   shownKey_.clear();
 }
@@ -456,6 +532,10 @@ void GlucoseScreen::shiftFrame(int dx, int dy) {
 
 void GlucoseScreen::poll() {
   updateClock();
+  const size_t brightness = idle_.update(millis(), dayPart_, brightnessIndex_);
+  if (brightness != brightnessIndex_) {
+    setBrightnessIndex(brightness);
+  }
   // Screens that are not redrawn, such as status screens, still drift with each minute.
   if (ready_ && !shownKey_.empty()) {
     const display::Offset offset = display::driftOffset(minute_);
@@ -487,6 +567,12 @@ void GlucoseScreen::poll() {
 }
 
 void GlucoseScreen::handleTouch(display::Touch t) {
+  // A touch that brings the display back from the idle timeout does nothing else.
+  size_t restored;
+  if (idle_.touched(millis(), restored)) {
+    setBrightnessIndex(restored);
+    return;
+  }
   const display::TouchOutcome outcome = display::applyTouch(t, brightnessIndex_, window_);
   if (outcome.brightness != brightnessIndex_) {
     setBrightnessIndex(outcome.brightness);
@@ -707,6 +793,8 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   state_ = state;
   hasState_ = true;
   updateClock();
+  dayPart_ = display::dayPart(state.clockSet, state.nowMs, hasZone_ ? &zone_ : nullptr, state.history, nightStart_,
+                              nightEnd_);
   const bool graphOnTop = display::graphOnTop(minute_);
   // Decide what to show first, so an unchanged screen is not redrawn.
   std::string headline;  // replaces the value when there is no current reading

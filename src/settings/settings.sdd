@@ -11,14 +11,15 @@ Owns:
 
 Must:
   Settings include: up to 5 Wi-Fi networks with their passwords, Dexcom username and password, Dexcom region, unit,
-    urgent low, low, high and very high thresholds, brightness and time zone.
+    urgent low, low, high and very high thresholds, brightness, time zone, night hours and the idle timeout.
   Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
   The owner changes settings by editing that file on a computer. There is no on-device setup flow.
   Settings are read once at startup. A changed file takes effect after a restart.
   Each line is `key=value`. The value is everything after the first `=`, with surrounding whitespace removed.
   A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
   Keys: `wifi_ssid`, `wifi_password`, `wifi_ssid_N` and `wifi_password_N` for N from 2 to 5, `dexcom_username`, `dexcom_password`, `dexcom_region` (`us`, `ous` or `jp`),
-    `unit` (`mgdl` or `mmol`), `urgent_low`, `low`, `high`, `very_high`, `brightness`, `timezone`.
+    `unit` (`mgdl` or `mmol`), `urgent_low`, `low`, `high`, `very_high`, `brightness`, `timezone`, `night_start`,
+    `night_end`, `idle_off_hours`.
   `wifi_ssid` / `wifi_password` is network 1. `wifi_ssid_N` / `wifi_password_N` add network N, for N from 2 to 5.
     Numbers may be skipped, for example networks 1, 2 and 4. The networks are listed in order of their number.
   An SSID is 1 to 32 characters. A Wi-Fi password is empty, for an open network, or 8 to 64 characters.
@@ -32,6 +33,9 @@ Must:
   `brightness` is the starting level of the brightness cycle: `high`, `medium` or `low`. `off` is not allowed.
   `timezone` is a POSIX TZ string as accepted by @TimeZone.parse, for example `CET-1CEST,M3.5.0,M10.5.0/3`. When it
     is missing, no time zone is set and local time comes from the Dexcom readings instead.
+  `night_start` and `night_end` are local times as `HH:MM` in 24-hour format, from `00:00` to `23:59`; the hour may
+    have one digit, as in `7:00`. They must differ.
+  `idle_off_hours` is a whole number of hours from `0` to `99`.
   `wifi_ssid`, `wifi_password`, `dexcom_username` and `dexcom_password` are required. The other keys fall back to the defaults below
     when missing.
   Thresholds must lie within Dexcom's reporting range: 40 to 400 mg/dL, or 2,2 to 22,2 mmol/L. Otherwise they are
@@ -61,6 +65,7 @@ Tasks:
   [x] #2 Show the instructions screen when the card or file is missing.
   [x] #3 Read up to 5 Wi-Fi networks.
   [x] #4 Read the optional `timezone` key.
+  [x] #5 Read the optional `night_start`, `night_end` and `idle_off_hours` keys.
 
 Done when:
   The parsing and validation rules are covered by native tests that pass with `pio test -e native`.
@@ -69,6 +74,8 @@ Example:
   default unit: `mgdl`
   default Dexcom region: `ous`
   default brightness: `low`
+  default night hours: `night_start=22:00`, `night_end=07:00`
+  default idle timeout: `idle_off_hours=6`
   default thresholds with `unit=mgdl`: urgent low `54`, low `70`, high `180`, very high `250`
   default thresholds with `unit=mmol`: urgent low `3,0`, low `3,9`, high `10,0`, very high `13,9`
 
@@ -92,3 +99,7 @@ Example: settings file
   very_high=13,9
   # optional: overrides the time zone taken from the Dexcom readings
   timezone=CET-1CEST,M3.5.0,M10.5.0/3
+  # optional: the screen turns off after this many daytime hours without a touch, 0 to never
+  idle_off_hours=6
+  night_start=22:00
+  night_end=07:00

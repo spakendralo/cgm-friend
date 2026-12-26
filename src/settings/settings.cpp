@@ -21,6 +21,9 @@ constexpr const char *KEY_HIGH = "high";
 constexpr const char *KEY_VERY_HIGH = "very_high";
 constexpr const char *KEY_BRIGHTNESS = "brightness";
 constexpr const char *KEY_TIMEZONE = "timezone";
+constexpr const char *KEY_NIGHT_START = "night_start";
+constexpr const char *KEY_NIGHT_END = "night_end";
+constexpr const char *KEY_IDLE_OFF_HOURS = "idle_off_hours";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -28,7 +31,7 @@ constexpr const char *KNOWN_KEYS[] = {
     "wifi_ssid_4", "wifi_password_4", "wifi_ssid_5", "wifi_password_5",
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
-    KEY_BRIGHTNESS, KEY_TIMEZONE,
+    KEY_BRIGHTNESS, KEY_TIMEZONE, KEY_NIGHT_START, KEY_NIGHT_END, KEY_IDLE_OFF_HOURS,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -41,6 +44,8 @@ constexpr int MMOL_TENTHS_MAX = 222;
 constexpr size_t SSID_MAX = 32;
 constexpr size_t WIFI_PASSWORD_MIN = 8;
 constexpr size_t WIFI_PASSWORD_MAX = 64;
+
+constexpr int IDLE_OFF_HOURS_MAX = 99;
 
 bool isBlank(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
@@ -125,6 +130,52 @@ bool parseMmolTenths(const std::string &s, int16_t &out) {
     return false;
   }
   out = static_cast<int16_t>(value);
+  return true;
+}
+
+// `HH:MM` or `H:MM` in 24-hour format, from `00:00` to `23:59`, as minutes after midnight.
+bool parseTimeOfDay(const std::string &s, uint16_t &out) {
+  const size_t colon = s.find(':');
+  if (colon != 1 && colon != 2) {
+    return false;
+  }
+  if (s.size() != colon + 3) {
+    return false;
+  }
+  int hours = 0;
+  for (size_t i = 0; i < colon; ++i) {
+    if (!isDigit(s[i])) {
+      return false;
+    }
+    hours = hours * 10 + (s[i] - '0');
+  }
+  if (!isDigit(s[colon + 1]) || !isDigit(s[colon + 2])) {
+    return false;
+  }
+  const int minutes = (s[colon + 1] - '0') * 10 + (s[colon + 2] - '0');
+  if (hours > 23 || minutes > 59) {
+    return false;
+  }
+  out = static_cast<uint16_t>(hours * 60 + minutes);
+  return true;
+}
+
+// A whole number from 0 to IDLE_OFF_HOURS_MAX.
+bool parseIdleHours(const std::string &s, uint8_t &out) {
+  if (s.empty() || s.size() > 2) {
+    return false;
+  }
+  int value = 0;
+  for (char c : s) {
+    if (!isDigit(c)) {
+      return false;
+    }
+    value = value * 10 + (c - '0');
+  }
+  if (value > IDLE_OFF_HOURS_MAX) {
+    return false;
+  }
+  out = static_cast<uint8_t>(value);
   return true;
 }
 
@@ -278,6 +329,23 @@ SettingsResult Settings::parse(const std::string &text) {
     } else {
       problem(KEY_TIMEZONE, "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3");
     }
+  }
+
+  bool nightValid = true;
+  auto nightTime = [&](const char *key, uint16_t &target) {
+    if (has(key) && !parseTimeOfDay(value(key), target)) {
+      nightValid = false;
+      problem(key, "must be a time from 00:00 to 23:59, such as 22:00");
+    }
+  };
+  nightTime(KEY_NIGHT_START, s.nightStartMinute);
+  nightTime(KEY_NIGHT_END, s.nightEndMinute);
+  if (nightValid && s.nightStartMinute == s.nightEndMinute) {
+    problem(has(KEY_NIGHT_END) ? KEY_NIGHT_END : KEY_NIGHT_START, "must differ from the other night time");
+  }
+
+  if (has(KEY_IDLE_OFF_HOURS) && !parseIdleHours(value(KEY_IDLE_OFF_HOURS), s.idleOffHours)) {
+    problem(KEY_IDLE_OFF_HOURS, "must be a whole number of hours from 0 to 99");
   }
 
   bool unitKnown = true;

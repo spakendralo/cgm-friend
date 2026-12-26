@@ -34,11 +34,54 @@ bool isStale(int64_t ageMs);
 // `07:05`: the local time at `nowMs` (Unix epoch milliseconds) for an offset east of UTC, in 24-hour format.
 std::string formatClock(int64_t nowMs, int16_t offsetMinutes);
 
+// The local offset in minutes east of UTC: the time zone from the settings when given, otherwise the offset of the
+// newest reading in `history` that has one. False until the device's clock is set and while no offset is known.
+bool localOffsetMinutes(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history,
+                        int16_t &offsetMinutes);
+
 // What the clock shows: `--:--` until the device's clock is set and while no local offset is known. The time zone
 // from the settings, when given, wins over the offset of the newest reading in `history` that has one.
 std::string clockText(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history);
 
 size_t brightnessStart(Settings::Brightness brightness);
+
+// The index of `off` in BRIGHTNESS_LEVELS.
+constexpr size_t BRIGHTNESS_OFF = BRIGHTNESS_COUNT - 1;
+
+// Night is from `nightStart` up to `nightEnd`, in minutes after local midnight, crossing midnight when the start is
+// later.
+bool isNight(uint16_t minuteOfDay, uint16_t nightStart, uint16_t nightEnd);
+
+enum class DayPart { Unknown, Day, Night };
+
+// Day or night at `nowMs` in the clock's local time; Unknown while the clock shows `--:--`.
+DayPart dayPart(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history, uint16_t nightStart,
+                uint16_t nightEnd);
+
+// Turns the display off after a number of daytime hours without a touch, and back on at its earlier level when it is
+// touched or when it is night. Time is measured with `millis()` differences, so a wrap does not disturb it.
+class IdleTimer {
+ public:
+  // `hours` of 0 never turns the display off.
+  void begin(uint8_t hours, uint32_t nowMillis);
+
+  // Call regularly with the current part of the day. The time since the last call counts as that part. Returns the
+  // brightness index to use, which differs from `brightness` when the timer turns the display off or on.
+  size_t update(uint32_t nowMillis, DayPart part, size_t brightness);
+
+  // Call for every touch: starts the count again. True when the timer had turned the display off; `brightness` is
+  // then the level to bring back, and the touch should change nothing else.
+  bool touched(uint32_t nowMillis, size_t &brightness);
+
+  bool isOff() const { return off_; }
+
+ private:
+  uint32_t limitMs_ = 0;
+  uint32_t daytimeMs_ = 0;  // daytime since the last touch, at most limitMs_
+  uint32_t lastMillis_ = 0;
+  bool off_ = false;
+  size_t restore_ = 0;
+};
 
 // The next step of the cycle high, medium, low, off; after off it starts again at high.
 size_t nextBrightness(size_t index);
@@ -141,19 +184,20 @@ struct StatusLine {
 class Arduino_Canvas;
 class Arduino_CO5300;
 
-// Draws the glucose screen and status screens. A tap steps the brightness and a swipe switches the graph window.
+// Draws the glucose screen and status screens. A tap steps the brightness and a swipe switches the graph window. The
+// display turns off after daytime hours without a touch.
 class GlucoseScreen {
  public:
   // Starts the panel, the PSRAM frame buffer and touch. Wire must already run on the touch I2C pins.
   bool begin();
 
-  // Unit, thresholds and the starting brightness.
+  // Unit, thresholds, time zone, night hours, the idle timeout and the starting brightness.
   void applySettings(const Settings &settings);
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
 
-  // Call from the main loop: drifts the picture and handles taps and swipes.
+  // Call from the main loop: drifts the picture, runs the idle timeout and handles taps and swipes.
   void poll();
 
  private:
@@ -186,6 +230,10 @@ class GlucoseScreen {
   size_t brightnessIndex_ = 2;  // low
   GlucoseUnit unit_ = GlucoseUnit::MgDl;
   bool hasZone_ = false;  // a `timezone` from the settings
+  uint16_t nightStart_ = 22 * 60;
+  uint16_t nightEnd_ = 7 * 60;
+  display::DayPart dayPart_ = display::DayPart::Unknown;  // as of the last glucose screen
+  display::IdleTimer idle_;
   TimeZone zone_;
   Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
   std::string shownKey_;

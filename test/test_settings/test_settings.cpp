@@ -78,6 +78,40 @@ void test_defaults() {
   TEST_ASSERT_EQUAL(180, r.settings.thresholds.high);
   TEST_ASSERT_EQUAL(250, r.settings.thresholds.veryHigh);
   TEST_ASSERT_FALSE(r.settings.hasTimeZone);
+  TEST_ASSERT_EQUAL(22 * 60, r.settings.nightStartMinute);
+  TEST_ASSERT_EQUAL(7 * 60, r.settings.nightEndMinute);
+  TEST_ASSERT_EQUAL(6, r.settings.idleOffHours);
+}
+
+void test_night_hours_and_idle_timeout() {
+  const SettingsResult r =
+      Settings::parse(REQUIRED + "night_start=23:30\nnight_end=6:45\nidle_off_hours=0\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
+  TEST_ASSERT_EQUAL(23 * 60 + 30, r.settings.nightStartMinute);
+  TEST_ASSERT_EQUAL(6 * 60 + 45, r.settings.nightEndMinute);
+  TEST_ASSERT_EQUAL(0, r.settings.idleOffHours);
+
+  const SettingsResult edges = Settings::parse(REQUIRED + "night_start=00:00\nnight_end=23:59\nidle_off_hours=99\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(edges.status));
+  TEST_ASSERT_EQUAL(0, edges.settings.nightStartMinute);
+  TEST_ASSERT_EQUAL(23 * 60 + 59, edges.settings.nightEndMinute);
+  TEST_ASSERT_EQUAL(99, edges.settings.idleOffHours);
+}
+
+void test_invalid_night_hours_and_idle_timeout() {
+  for (const char *bad : {"24:00", "7:60", "7", "07:5", "007:00", "7.00", "-1:00", ""}) {
+    const SettingsResult r = Settings::parse(REQUIRED + "night_start=" + bad + "\n");
+    TEST_ASSERT_TRUE_MESSAGE(hasProblem(r, "night_start", "must be a time from 00:00 to 23:59, such as 22:00"), bad);
+  }
+  for (const char *bad : {"100", "-1", "1.5", "six", ""}) {
+    const SettingsResult r = Settings::parse(REQUIRED + "idle_off_hours=" + bad + "\n");
+    TEST_ASSERT_TRUE_MESSAGE(hasProblem(r, "idle_off_hours", "must be a whole number of hours from 0 to 99"), bad);
+  }
+  // Night must have a length: equal times, also when one of them is the default.
+  TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "night_start=6:00\nnight_end=06:00\n"), "night_end",
+                              "must differ from the other night time"));
+  TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "night_start=07:00\n"), "night_start",
+                              "must differ from the other night time"));
 }
 
 void test_timezone_key() {
@@ -317,6 +351,8 @@ int main() {
   RUN_TEST(test_spec_example_file);
   RUN_TEST(test_defaults);
   RUN_TEST(test_timezone_key);
+  RUN_TEST(test_night_hours_and_idle_timeout);
+  RUN_TEST(test_invalid_night_hours_and_idle_timeout);
   RUN_TEST(test_mmol_defaults);
   RUN_TEST(test_unit_after_thresholds);
   RUN_TEST(test_value_is_trimmed_and_keeps_hash_and_equals);
