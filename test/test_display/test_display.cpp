@@ -2,10 +2,13 @@
 #include <unity.h>
 
 #include <cstdlib>
+#include <initializer_list>
 
 #include "../../src/display/display.h"
 
 namespace {
+
+constexpr int NO_OFFSET = 9999;  // a reading whose `DT` had no offset
 
 const Settings::Thresholds MGDL = Settings::defaultThresholds(GlucoseUnit::MgDl);   // 54, 70, 180, 250
 const Settings::Thresholds MMOL = Settings::defaultThresholds(GlucoseUnit::MmolL);  // 3,0 3,9 10,0 13,9
@@ -318,6 +321,81 @@ void test_drift_path() {
   }
 }
 
+// 2026-12-26 06:05 UTC and 2026-07-01 12:30 UTC, in Unix epoch milliseconds.
+constexpr int64_t DEC_26_0605_UTC_MS = 1798265100000LL;
+constexpr int64_t JUL_1_1230_UTC_MS = 1782909000000LL;
+
+GlucoseHistory historyWithOffsets(std::initializer_list<int> offsets) {
+  GlucoseHistory h;
+  int64_t t = 1000000;
+  for (int offset : offsets) {
+    GlucoseReading r = reading(120);
+    r.timestampMs = t;
+    t += 300000;
+    if (offset != NO_OFFSET) {
+      r.hasUtcOffset = true;
+      r.utcOffsetMinutes = static_cast<int16_t>(offset);
+    }
+    h.add(r);
+  }
+  return h;
+}
+
+void test_clock_format() {
+  TEST_ASSERT_EQUAL_STRING("06:05", display::formatClock(DEC_26_0605_UTC_MS, 0).c_str());
+  TEST_ASSERT_EQUAL_STRING("07:05", display::formatClock(DEC_26_0605_UTC_MS, 60).c_str());
+  TEST_ASSERT_EQUAL_STRING("11:35", display::formatClock(DEC_26_0605_UTC_MS, 330).c_str());
+  // Offsets that cross midnight in both directions.
+  TEST_ASSERT_EQUAL_STRING("23:05", display::formatClock(DEC_26_0605_UTC_MS, -420).c_str());
+  TEST_ASSERT_EQUAL_STRING("00:00", display::formatClock(DEC_26_0605_UTC_MS + (17 * 60 + 55) * 60000LL, 0).c_str());
+  // Seconds do not round up.
+  TEST_ASSERT_EQUAL_STRING("06:05", display::formatClock(DEC_26_0605_UTC_MS + 59999, 0).c_str());
+  TEST_ASSERT_EQUAL_STRING("06:06", display::formatClock(DEC_26_0605_UTC_MS + 60000, 0).c_str());
+}
+
+// Scenario: clock from the reading's offset
+void test_clock_from_the_readings_offset() {
+  const GlucoseHistory h = historyWithOffsets({-300, 60});
+  TEST_ASSERT_EQUAL_STRING("07:05", display::clockText(true, DEC_26_0605_UTC_MS, nullptr, h).c_str());
+}
+
+void test_clock_uses_the_newest_reading_with_an_offset() {
+  const GlucoseHistory h = historyWithOffsets({-300, 60, NO_OFFSET});
+  TEST_ASSERT_EQUAL_STRING("07:05", display::clockText(true, DEC_26_0605_UTC_MS, nullptr, h).c_str());
+}
+
+// Scenario: time zone setting overrides the reading
+void test_time_zone_setting_overrides_the_reading() {
+  TimeZone zone;
+  TEST_ASSERT_TRUE(TimeZone::parse("CET-1CEST,M3.5.0,M10.5.0/3", zone));
+  const GlucoseHistory h = historyWithOffsets({-300});
+  TEST_ASSERT_EQUAL_STRING("14:30", display::clockText(true, JUL_1_1230_UTC_MS, &zone, h).c_str());
+  TEST_ASSERT_EQUAL_STRING("07:05", display::clockText(true, DEC_26_0605_UTC_MS, &zone, GlucoseHistory()).c_str());
+}
+
+// Scenario: clock before the time is known
+void test_clock_before_the_time_is_known() {
+  TimeZone zone;
+  TEST_ASSERT_TRUE(TimeZone::parse("UTC0", zone));
+  const GlucoseHistory h = historyWithOffsets({60});
+  TEST_ASSERT_EQUAL_STRING("--:--", display::clockText(false, 0, nullptr, h).c_str());
+  TEST_ASSERT_EQUAL_STRING("--:--", display::clockText(false, 0, &zone, h).c_str());
+}
+
+// Scenario: clock without a local offset
+void test_clock_without_a_local_offset() {
+  TEST_ASSERT_EQUAL_STRING("--:--", display::clockText(true, DEC_26_0605_UTC_MS, nullptr, GlucoseHistory()).c_str());
+  const GlucoseHistory h = historyWithOffsets({NO_OFFSET, NO_OFFSET});
+  TEST_ASSERT_EQUAL_STRING("--:--", display::clockText(true, DEC_26_0605_UTC_MS, nullptr, h).c_str());
+}
+
+// Scenario: clock keeps moving without new readings
+void test_clock_keeps_moving_without_new_readings() {
+  const GlucoseHistory h = historyWithOffsets({60});
+  TEST_ASSERT_EQUAL_STRING("07:05", display::clockText(true, DEC_26_0605_UTC_MS + 59000, nullptr, h).c_str());
+  TEST_ASSERT_EQUAL_STRING("07:06", display::clockText(true, DEC_26_0605_UTC_MS + 60000, nullptr, h).c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -341,5 +419,12 @@ int main() {
   RUN_TEST(test_graph_y_maps_top_to_zero_and_clamps);
   RUN_TEST(test_halves_swap_every_hour);
   RUN_TEST(test_drift_path);
+  RUN_TEST(test_clock_format);
+  RUN_TEST(test_clock_from_the_readings_offset);
+  RUN_TEST(test_clock_uses_the_newest_reading_with_an_offset);
+  RUN_TEST(test_time_zone_setting_overrides_the_reading);
+  RUN_TEST(test_clock_before_the_time_is_known);
+  RUN_TEST(test_clock_without_a_local_offset);
+  RUN_TEST(test_clock_keeps_moving_without_new_readings);
   return UNITY_END();
 }

@@ -97,6 +97,29 @@ void test_parse_date() {
   TEST_ASSERT_FALSE(dexcom::parseDate("Date(1691455258000", ms));
 }
 
+void test_parse_date_offset() {
+  int64_t ms = 0;
+  bool hasOffset = false;
+  int16_t offset = 0;
+  TEST_ASSERT_TRUE(dexcom::parseDate("Date(1691455258000-0400)", ms, hasOffset, offset));
+  TEST_ASSERT_TRUE(hasOffset);
+  TEST_ASSERT_EQUAL(-240, offset);
+  TEST_ASSERT_TRUE(dexcom::parseDate("Date(1691455258000+0100)", ms, hasOffset, offset));
+  TEST_ASSERT_TRUE(hasOffset);
+  TEST_ASSERT_EQUAL(60, offset);
+  TEST_ASSERT_TRUE(dexcom::parseDate("Date(1691455258000+0530)", ms, hasOffset, offset));
+  TEST_ASSERT_EQUAL(330, offset);
+  TEST_ASSERT_TRUE(dexcom::parseDate("Date(1691455258000-0000)", ms, hasOffset, offset));
+  TEST_ASSERT_TRUE(hasOffset);
+  TEST_ASSERT_EQUAL(0, offset);
+  TEST_ASSERT_TRUE(dexcom::parseDate("/Date(1691455258000)/", ms, hasOffset, offset));
+  TEST_ASSERT_FALSE(hasOffset);
+  // An impossible offset keeps the instant but gives no offset.
+  TEST_ASSERT_TRUE(dexcom::parseDate("Date(1691455258000+2500)", ms, hasOffset, offset));
+  TEST_ASSERT_FALSE(hasOffset);
+  TEST_ASSERT_TRUE(ms == 1691455258000LL);
+}
+
 // Parses `body` and returns the newest reading, as the client shows it.
 bool parseNewest(const char *body, GlucoseReading &r, bool &empty) {
   GlucoseHistory h;
@@ -120,6 +143,8 @@ void test_parse_latest_reading() {
   TEST_ASSERT_EQUAL(123, r.mgdl);
   TEST_ASSERT_TRUE(r.trend == GlucoseTrend::FortyFiveDown);
   TEST_ASSERT_TRUE(r.timestampMs == 1691455258000LL);
+  TEST_ASSERT_TRUE(r.hasUtcOffset);
+  TEST_ASSERT_EQUAL(-240, r.utcOffsetMinutes);
 }
 
 void test_parse_latest_empty_and_bad() {
@@ -256,6 +281,7 @@ int main() {
   RUN_TEST(test_parse_id);
   RUN_TEST(test_parse_trend);
   RUN_TEST(test_parse_date);
+  RUN_TEST(test_parse_date_offset);
   RUN_TEST(test_parse_latest_reading);
   RUN_TEST(test_parse_latest_empty_and_bad);
   RUN_TEST(test_parse_latest_trend_variants);

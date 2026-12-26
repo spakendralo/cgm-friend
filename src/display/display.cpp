@@ -1,5 +1,7 @@
 #include "display.h"
 
+#include <cstdio>
+
 namespace display {
 
 int16_t valueInUnit(const GlucoseReading &reading, GlucoseUnit unit) {
@@ -46,6 +48,31 @@ std::string formatAge(int64_t ageMs) {
 
 bool isStale(int64_t ageMs) {
   return ageMs > STALE_AFTER_MS;
+}
+
+std::string formatClock(int64_t nowMs, int16_t offsetMinutes) {
+  const int64_t localMinutes = nowMs / 60000 - (nowMs % 60000 < 0 ? 1 : 0) + offsetMinutes;
+  const int64_t minuteOfDay = ((localMinutes % 1440) + 1440) % 1440;
+  char text[6];
+  std::snprintf(text, sizeof(text), "%02d:%02d", static_cast<int>(minuteOfDay / 60), static_cast<int>(minuteOfDay % 60));
+  return text;
+}
+
+std::string clockText(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history) {
+  if (!clockSet) {
+    return "--:--";
+  }
+  if (zone != nullptr) {
+    const int64_t nowSec = nowMs / 1000 - (nowMs % 1000 < 0 ? 1 : 0);
+    return formatClock(nowMs, zone->offsetMinutesAt(nowSec));
+  }
+  for (size_t i = history.count; i > 0; --i) {
+    const GlucoseReading &r = history.readings[i - 1];
+    if (r.hasUtcOffset) {
+      return formatClock(nowMs, r.utcOffsetMinutes);
+    }
+  }
+  return "--:--";
 }
 
 size_t brightnessStart(Settings::Brightness brightness) {
@@ -229,7 +256,11 @@ constexpr int16_t STATUS_GAP = 7;          // between the rows above and the sta
 constexpr int16_t STATUS_ASCENT = 15;      // FONT_SMALL
 constexpr int16_t STATUS_DESCENT = 4;
 constexpr int16_t STATUS_LINE = 20;
-constexpr size_t STATUS_LINES = 3;         // the tallest stack is 206 px, which fits the half with drift
+constexpr size_t STATUS_LINES = 3;
+constexpr int16_t CLOCK_GAP = 24;          // between the clock and the age in the age row
+constexpr int16_t CLOCK_ROW_GAP = 8;       // between the clock's own row and the headline
+// The tallest stack, a clock row, a headline, two detail lines and three status lines, is 208 px. It fits the half
+// at every drift offset: the half is 224 px, less CONTENT_GAP at the middle and DRIFT_MAX at the panel edge.
 
 // The graph half: the graph keeps GRAPH_PAD px from the half's top and bottom.
 constexpr int16_t GRAPH_PAD = 10;
@@ -374,6 +405,8 @@ bool GlucoseScreen::begin() {
 void GlucoseScreen::applySettings(const Settings &settings) {
   unit_ = settings.unit;
   thresholds_ = settings.thresholds;
+  hasZone_ = settings.hasTimeZone;
+  zone_ = settings.timeZone;
   setBrightnessIndex(display::brightnessStart(settings.brightness));
   shownKey_.clear();
 }
@@ -705,10 +738,13 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   }
 
   const GlucoseTrend trend = valueText.empty() ? GlucoseTrend::None : state.reading.trend;
+  // The clock follows the device's clock, so the key changes, and the screen is redrawn, every minute.
+  const std::string clock =
+      display::clockText(state.clockSet, state.nowMs, hasZone_ ? &zone_ : nullptr, state.history);
   // No graph before the clock is set: its time axis ends at the current time.
   const bool graph = state.clockSet && !state.history.empty();
   std::string key = "reading|" + headline + "|" + detail + "|" + valueText + "|" + std::to_string(valueColor) + "|" +
-                    std::to_string(static_cast<int>(trend)) + "|" + ageText + "|" + note + "|" + state.problem + "|" +
+                    std::to_string(static_cast<int>(trend)) + "|" + clock + "|" + ageText + "|" + note + "|" + state.problem + "|" +
                     (state.problemIsFatal ? "!" : "") + (graphOnTop ? "|graph-on-top" : "");
   if (graph) {
     // Dots move left as time passes, so the graph is redrawn each minute and whenever the readings change.
@@ -732,6 +768,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   // Rows of the stack, measured from its top.
   int16_t valueBaseline = 0;
   int16_t ageBaseline = 0;
+  int16_t clockBaseline = 0;  // the clock's own row, without a current value
   int16_t headlineBaseline = 0;
   int16_t detailBaseline = 0;
   int16_t height = 0;
@@ -740,7 +777,8 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     ageBaseline = valueBaseline + AGE_GAP + HEADING_ASCENT;
     height = ageBaseline + HEADING_DESCENT;
   } else {
-    headlineBaseline = HEADING_ASCENT;
+    clockBaseline = HEADING_ASCENT;
+    headlineBaseline = clockBaseline + HEADING_DESCENT + CLOCK_ROW_GAP + HEADING_ASCENT;
     height = headlineBaseline + HEADING_DESCENT;
     if (!details.empty()) {
       detailBaseline = height + DETAIL_GAP + DETAIL_ASCENT;
@@ -767,8 +805,18 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     if (trendWidth > 0) {
       drawTrend(trend, x + valueWidth + ARROW_GAP, top + valueBaseline - VALUE_HEIGHT / 2, valueColor);
     }
-    drawCentered(ageText, FONT_HEADING, top + ageBaseline, COLOR_WHITE);
+    // The age row: the clock, a gap and the age, centred together.
+    const int16_t clockWidth = textWidth(clock, FONT_HEADING);
+    const int16_t rowX = (WIDTH - (clockWidth + CLOCK_GAP + textWidth(ageText, FONT_HEADING))) / 2;
+    canvas_->setFont(FONT_HEADING);
+    canvas_->setTextColor(COLOR_MUTED);
+    canvas_->setCursor(rowX, top + ageBaseline);
+    canvas_->print(clock.c_str());
+    canvas_->setTextColor(COLOR_WHITE);
+    canvas_->setCursor(rowX + clockWidth + CLOCK_GAP, top + ageBaseline);
+    canvas_->print(ageText.c_str());
   } else {
+    drawCentered(clock, FONT_HEADING, top + clockBaseline, COLOR_MUTED);
     drawCentered(headline, FONT_HEADING, top + headlineBaseline, COLOR_WHITE);
     for (size_t n = 0; n < details.size(); ++n) {
       drawCentered(details[n], FONT_MEDIUM, top + detailBaseline + static_cast<int16_t>(n) * DETAIL_LINE, COLOR_MUTED);

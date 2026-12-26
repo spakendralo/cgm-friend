@@ -164,6 +164,12 @@ bool parseTrend(const char *text, GlucoseTrend &trend) {
 }
 
 bool parseDate(const char *text, int64_t &epochMs) {
+  bool hasOffset;
+  int16_t offsetMinutes;
+  return parseDate(text, epochMs, hasOffset, offsetMinutes);
+}
+
+bool parseDate(const char *text, int64_t &epochMs, bool &hasOffset, int16_t &offsetMinutes) {
   const char *p = std::strstr(text, "Date(");
   if (p == nullptr) {
     return false;
@@ -182,18 +188,32 @@ bool parseDate(const char *text, int64_t &epochMs) {
     return false;
   }
   // An optional UTC offset such as `-0400`; it describes local time and does not change the instant.
+  bool offsetFound = false;
+  int offset = 0;
   if (*p == '+' || *p == '-') {
+    const int sign = *p == '-' ? -1 : 1;
     ++p;
+    int digits4[4];
     for (int i = 0; i < 4; ++i, ++p) {
       if (*p < '0' || *p > '9') {
         return false;
       }
+      digits4[i] = *p - '0';
+    }
+    const int hours = digits4[0] * 10 + digits4[1];
+    const int minutes = digits4[2] * 10 + digits4[3];
+    // An impossible offset keeps the reading, whose instant is still valid, but gives no known offset.
+    if (hours <= 14 && minutes <= 59) {
+      offsetFound = true;
+      offset = sign * (hours * 60 + minutes);
     }
   }
   if (*p != ')') {
     return false;
   }
   epochMs = value;
+  hasOffset = offsetFound;
+  offsetMinutes = static_cast<int16_t>(offset);
   return true;
 }
 
@@ -209,7 +229,8 @@ bool parseReading(JsonObjectConst entry, GlucoseReading &reading) {
   }
   GlucoseReading parsed;
   parsed.mgdl = static_cast<uint16_t>(value);
-  if (!parseDate(entry["DT"].as<const char *>(), parsed.timestampMs)) {
+  if (!parseDate(entry["DT"].as<const char *>(), parsed.timestampMs, parsed.hasUtcOffset,
+                 parsed.utcOffsetMinutes)) {
     return false;
   }
   // An unknown trend name keeps the value, which is still valid, and shows no arrow.

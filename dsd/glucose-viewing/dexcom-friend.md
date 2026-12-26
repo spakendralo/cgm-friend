@@ -107,6 +107,17 @@ below describes the target state.
     - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/wifi/wifi.sdd
     - **Verified by:** `AC-13`
 
+- **FR-12 - MUST:** The glucose screen shows the local time as `HH:MM` in 24-hour format and updates it every minute,
+  whether or not new readings arrive, so a stopped clock shows that the device has frozen. With a current value the
+  clock sits in the age row before the age; without one it has its own row above the headline. Local time comes from
+  the optional `timezone` setting, and otherwise from the UTC offset Dexcom reports with the newest reading (`DEC-12`).
+  Until the time and a local offset are known, the clock shows `--:--`.
+    - **Source:** ISSUE-16; owner decisions, 2026-12-26 (age row, dashes before the time is known, Dexcom offset with
+      an optional override, 24-hour format only)
+    - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/timezone/timezone.sdd, SpecDD /src/settings/settings.sdd,
+      SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/glucose/glucose.sdd
+    - **Verified by:** `AC-14`
+
 ## Quality Requirements
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
@@ -132,6 +143,7 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **wifi:** keeps the network connection up and reports its state.
 - **settings:** reads the configuration file from the microSD card and reports problems with it.
 - **display:** draws readings and status messages and handles touch. It never fetches data itself.
+- **timezone:** turns a POSIX TZ string into the UTC offset at a given time. It depends on no other part.
 
 Readings are stored internally in mg/dL with a UTC timestamp. Conversion to mmol/L happens for display. Judging a
 reading's age needs the correct time, so the device needs a trusted clock before it shows a value as current. It gets the time
@@ -242,6 +254,23 @@ over NTP (`DEC-7`).
       one can take up to 30 seconds per configured network.
     - **Source:** owner decision, 2026-12-26 (GitHub issue #12)
 
+- **DEC-12 - Take local time from the Dexcom readings, with an optional time zone setting**
+    - **Context:** NTP gives UTC only. The clock (`FR-12`), and later the night hours of ISSUE-15, need local time with
+      daylight saving time.
+    - **Decision:** Each reading's `DT` field carries the UTC offset where it was taken, for example
+      `Date(1691455258000+0100)`. The device uses the offset of the newest reading that has one. An optional `timezone`
+      key in the settings file, a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`, overrides it. The firmware
+      evaluates TZ strings itself, without the C library's global time zone state.
+    - **Alternatives:** A required `timezone` key, which would break existing settings files; an IP geolocation
+      service, which adds a third outgoing connection that reveals the device's location, depends on a free service
+      and returns zone names that need a rules table; the DHCP time zone options, which home routers rarely send.
+    - **Consequences:** No setting and no extra connection is needed, and daylight saving time changes take effect
+      with the next reading. Local time is unknown until the first reading arrives. It follows the wearer's phone, so
+      it is wrong for a device left at home while the wearer travels, unless `timezone` is set.
+      The `DT` offset of real readings matched the wearer's local time on the board (`+60` minutes, Central
+      European winter time, 2026-12-26). That it follows the change to summer time has not been seen yet.
+    - **Source:** owner decision, 2026-12-26 (ISSUE-16); owner check on the board, 2026-12-26
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -250,6 +279,7 @@ over NTP (`DEC-7`).
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
 - `SpecDD /src/wifi/wifi.sdd`: network choice, connection and reconnection.
 - `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card.
+- `SpecDD /src/timezone/timezone.sdd`: POSIX TZ strings and the UTC offset they give.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
 
 ## Acceptance Criteria
@@ -274,6 +304,9 @@ over NTP (`DEC-7`).
   and swiping right twice shows `3H` then `1H`. None of these swipes changes the brightness, and a tap still steps it.
 - **AC-13:** With two networks configured, switching off the one in use makes the device connect to the other within
   about 1 minute, and readings resume without a restart.
+- **AC-14:** Without a `timezone` setting, the clock shows the same time as the wearer's phone once the first reading
+  has arrived, and `--:--` before that. It moves on every minute while no new reading arrives. With `timezone` set to
+  another zone, the clock shows that zone's time instead.
 
 ## Risks
 

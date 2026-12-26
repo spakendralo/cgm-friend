@@ -24,6 +24,8 @@ Must:
     after an outage is filled at the next successful fetch.
   An expired session is detected and the client logs in again without user action.
   Network failures are retried with increasing delays, up to a maximum of 5 minutes between attempts.
+  Each reading keeps the UTC offset from its `DT` field, such as `+0100` in `Date(1691455258000+0100)`, as minutes.
+    A `DT` without an offset gives a reading with no known offset. The offset never changes the timestamp.
   Every failure is reported as a @DexcomError with a short, human-readable reason.
   All requests use HTTPS with certificate validation against the pinned Google Trust Services roots R1 to R4.
   No request is sent until the clock has been set, because certificate validation needs the date.
@@ -69,11 +71,13 @@ Tasks:
   [ ] #4 Check the expired session scenario on the board, once a real session has expired.
   [x] #5 Fetch the newest 36 readings and expose them as @GlucoseHistory.
   [x] #6 Fetch the newest 72 readings, enough for the 6-hour graph.
+  [x] #7 Keep the UTC offset of each reading for the clock.
+  [x] #8 Check on the board, in the serial log, that the `DT` offset of real readings is the wearer's local time.
 
 Done when:
   All scenarios have been checked against a real account.
-  Response parsing, error classification and retry timing are covered by native tests that pass with
-    `pio test -e native`.
+  Response parsing, including the `DT` offset, error classification and retry timing are covered by native tests
+    that pass with `pio test -e native`.
 
 Scenario: wrong credentials
   Given the stored password is wrong

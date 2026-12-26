@@ -20,6 +20,7 @@ constexpr const char *KEY_LOW = "low";
 constexpr const char *KEY_HIGH = "high";
 constexpr const char *KEY_VERY_HIGH = "very_high";
 constexpr const char *KEY_BRIGHTNESS = "brightness";
+constexpr const char *KEY_TIMEZONE = "timezone";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -27,7 +28,7 @@ constexpr const char *KNOWN_KEYS[] = {
     "wifi_ssid_4", "wifi_password_4", "wifi_ssid_5", "wifi_password_5",
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
-    KEY_BRIGHTNESS,
+    KEY_BRIGHTNESS, KEY_TIMEZONE,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -268,6 +269,14 @@ SettingsResult Settings::parse(const std::string &text) {
       s.brightness = Brightness::Low;
     } else {
       problem(KEY_BRIGHTNESS, "must be high, medium or low");
+    }
+  }
+
+  if (has(KEY_TIMEZONE)) {
+    if (TimeZone::parse(value(KEY_TIMEZONE), s.timeZone)) {
+      s.hasTimeZone = true;
+    } else {
+      problem(KEY_TIMEZONE, "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3");
     }
   }
 

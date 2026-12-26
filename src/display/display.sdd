@@ -26,6 +26,16 @@ Must:
     value's place, with its detail below it on up to two lines.
   The status area holds up to three lines. Longer text ends with `...` on the third line. A connection problem takes
     the place of a note when both apply.
+  The glucose screen shows a clock with the local time as `HH:MM` in 24-hour format with a leading zero, for example
+    `07:05`, in the age font and the muted colour.
+  With a current value, the clock is in the age row, before the age and separated from it by a gap, and the row is
+    centred. Without a current value, the clock has its own row above the headline.
+  The clock follows the device's clock, not the readings: it shows the new minute within a few seconds of the minute
+    changing, also when no new reading arrives.
+  Local time uses the `timezone` from @Settings when it is set, and otherwise the UTC offset of the newest reading
+    that has one.
+  The clock shows `--:--` until the device's clock has been set, and while no local offset is known.
+  The tallest value-half stack, including the clock row, fits the half at every drift offset.
   The halves swap places every hour of uptime: the value half is on top for one hour, the graph half for the next.
   Every screen, including status screens, drifts by whole pixels within ±4 px horizontally and vertically of its
     layout position, moving 1 px each minute of uptime.
@@ -69,9 +79,9 @@ Must:
   After startup the window is 3 hours. The chosen window is not stored and lasts until the next restart.
   A changed window is drawn at once, without waiting for the next reading.
   After startup the brightness is the level from @Settings.
-  Band choice, value formatting, age text, the stale rule, the brightness cycle, telling a swipe from a tap, the window
-    steps, the graph's vertical scale and dot positions in each window, the drift path and the half swap build and run
-    on the host, without display or touch code.
+  Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, the brightness
+    cycle, telling a swipe from a tap, the window steps, the graph's vertical scale and dot positions in each window,
+    the drift path and the half swap build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -81,6 +91,7 @@ Depends on:
   @GlucoseReading
   @GlucoseHistory
   @Settings
+  @TimeZone
   @Arduino_CO5300
   @TouchDrvCST
   @U8g2 fonts, drawn through @Arduino_GFX
@@ -98,11 +109,12 @@ Tasks:
   [ ] #6 Swap the halves hourly and drift every screen to spread AMOLED wear.
   [x] #7 Switch the graph window between 1, 3 and 6 hours by swiping, and judge taps on lift.
   [x] #8 Check on the board that swipes and taps are told apart reliably.
+  [x] #9 Show the clock on the glucose screen.
 
 Done when:
-  Band choice, value formatting, age text, the stale rule, the brightness cycle, telling a swipe from a tap, the window
-    steps, the graph's vertical scale and dot positions in each window, the drift path and the half swap are covered by
-    native tests that pass with `pio test -e native`.
+  Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, the brightness
+    cycle, telling a swipe from a tap, the window steps, the graph's vertical scale and dot positions in each window,
+    the drift path and the half swap are covered by native tests that pass with `pio test -e native`.
 
 Scenario: stale reading
   Given the last reading is 16 minutes old
@@ -175,3 +187,31 @@ Scenario: drift path
   Then every screen is drawn at no offset
   And each minute the offset changes by 1 px on one axis
   And within 160 minutes every offset from -4 to 4 px on both axes has been used
+
+Scenario: clock from the reading's offset
+  Given no `timezone` is set
+  And the newest reading's `DT` ends in `+0100`
+  When the device's clock is `2026-12-26 06:05` UTC
+  Then the clock shows `07:05`
+
+Scenario: time zone setting overrides the reading
+  Given `timezone` is `CET-1CEST,M3.5.0,M10.5.0/3`
+  And the newest reading's `DT` ends in `-0500`
+  When the device's clock is `2026-07-01 12:30` UTC
+  Then the clock shows `14:30`
+
+Scenario: clock before the time is known
+  Given the device's clock has not been set
+  When the screen updates
+  Then the clock shows `--:--` above the headline
+
+Scenario: clock without a local offset
+  Given no `timezone` is set
+  And there is no reading yet
+  When the device's clock is set
+  Then the clock shows `--:--`
+
+Scenario: clock keeps moving without new readings
+  Given the clock shows `07:05` and no new reading arrives
+  When the device's clock reaches `07:06`
+  Then the clock shows `07:06` within a few seconds

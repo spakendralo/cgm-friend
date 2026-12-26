@@ -1,0 +1,52 @@
+Spec: Time Zone
+
+Purpose:
+  Turn a POSIX TZ string, such as `CET-1CEST,M3.5.0,M10.5.0/3`, into the UTC offset that applies at a given UTC
+    time, including daylight saving time.
+
+Owns:
+  ./timezone.h
+  ./timezone.cpp
+  /test/test_timezone/test_timezone.cpp
+  @TimeZone
+
+Must:
+  A TZ string is a standard time name and offset, optionally followed by a daylight saving time name, an optional
+    offset and a rule `,start[/time],end[/time]`.
+  Names are 3 or more letters, or any characters inside `<` and `>`, such as `<+03>`.
+  Offsets are `[+|-]hh[:mm[:ss]]` with hours from 0 to 24, and count west of Greenwich as positive, so `CET-1` is
+    UTC+1.
+  A daylight saving time name without an offset is one hour ahead of standard time.
+  Rule dates use the `Mm.w.d` form: month 1 to 12, week 1 to 5, where 5 is the last, and weekday 0 (Sunday) to 6.
+    The optional time after `/` is `[+|-]hh[:mm[:ss]]` with hours from -167 to 167, and defaults to `02:00`.
+  A daylight saving time name without a rule is invalid, so no built-in default rule is ever used.
+  Text that does not match this form is rejected as a whole.
+  The offset at a UTC time is exact at both changeovers, also for the southern hemisphere, where daylight saving time
+    spans the new year.
+
+Must not:
+  Read or set the `TZ` environment variable or the C library's time zone state.
+
+Exposes:
+  @TimeZone.parse
+  @TimeZone.offsetMinutesAt
+
+Done when:
+  Parsing, rejection of invalid strings and the offset at and around both changeovers are covered by native tests
+    that pass with `pio test -e native`.
+
+Scenario: Central European daylight saving time
+  Given the time zone `CET-1CEST,M3.5.0,M10.5.0/3`
+  Then at `2026-03-29 00:59` UTC the offset is `+60` minutes
+  And at `2026-03-29 01:00` UTC the offset is `+120` minutes
+  And at `2026-10-25 00:59` UTC the offset is `+120` minutes
+  And at `2026-10-25 01:00` UTC the offset is `+60` minutes
+
+Scenario: southern hemisphere
+  Given the time zone `AEST-10AEDT,M10.1.0,M4.1.0/3`
+  Then in January the offset is `+660` minutes
+  And in July the offset is `+600` minutes
+
+Scenario: invalid strings
+  Given the strings `CET`, `CET-1CEST`, `CET-25`, `CET-1CEST,M13.1.0,M10.5.0` and `Europe/Vienna`
+  Then each one is rejected
