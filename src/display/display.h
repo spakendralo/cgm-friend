@@ -171,6 +171,21 @@ Offset driftOffset(uint32_t minute);
 // alternate every hour.
 bool graphOnTop(uint32_t minute);
 
+// Blinks the no-entry sign: shown for BLINK_MS, then hidden for BLINK_MS. Wrap-safe for `millis()`.
+constexpr uint32_t BLINK_MS = 1000;
+
+class Blink {
+ public:
+  // Call regularly. True when the sign is visible at `nowMillis`; never while not `active`. Starts visible each time it
+  // becomes active.
+  bool update(uint32_t nowMillis, bool active);
+
+ private:
+  bool active_ = false;
+  bool visible_ = false;
+  uint32_t phaseStartMs_ = 0;
+};
+
 }  // namespace display
 
 // Everything the glucose screen shows. The main loop fills it from the other modules.
@@ -180,10 +195,19 @@ struct GlucoseScreenState {
   bool hasReading = false;
   GlucoseReading reading;
   GlucoseHistory history;  // recent readings for the graph, newest last
-  bool noNewerReading = false;
+  bool noNewerReading = false;  // the last attempt worked, but brought nothing newer than `reading`
+  bool attemptFailed = false;   // the last attempt to read failed
   std::string problem;        // a connection problem with its reason, or empty
   bool problemIsFatal = false;  // the problem needs the owner to act, for example a rejected login
 };
+
+namespace display {
+
+// True when the no-entry sign takes the place of the trend arrow: there is a current value, but the last attempt to
+// read brought no new reading.
+bool showsNoEntry(const GlucoseScreenState &state);
+
+}  // namespace display
 
 enum class StatusTone { Normal, Muted, Accent, Warning, Error, Notice };
 
@@ -210,7 +234,8 @@ class GlucoseScreen {
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
 
-  // Call from the main loop: drifts the picture, runs the idle timeout and handles taps and swipes.
+  // Call from the main loop: drifts the picture, blinks the no-entry sign, runs the idle timeout and handles taps and
+  // swipes.
   void poll();
 
   // Shows every screen upright or turned by 180°. The screen on the panel turns at once; nothing else changes.
@@ -225,10 +250,12 @@ class GlucoseScreen {
   int16_t drawWrapped(const std::string &text, const uint8_t *font, int16_t lineHeight, int16_t y, uint16_t color);
   void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
   void drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, uint16_t color);
+  void drawNoEntry(int16_t x, int16_t centerY);
   void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
   void handleTouch(display::Touch t);
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
-  int16_t textWidth(const std::string &text, const uint8_t *font);
+  // The width of the drawn pixels. `left`, when given, is how far they start right of the cursor.
+  int16_t textWidth(const std::string &text, const uint8_t *font, int16_t *left = nullptr);
   void setBrightnessIndex(size_t index);
 
   Arduino_CO5300 *panel_ = nullptr;
@@ -258,6 +285,9 @@ class GlucoseScreen {
   uint32_t minuteStartMs_ = 0;
   display::Offset shownOffset_;  // the drift of the frame, as the viewer sees the picture
   bool upsideDown_ = false;
+  display::Blink blink_;
+  bool noEntry_ = false;         // the last glucose screen has the no-entry sign, visible or not
+  bool noEntryVisible_ = false;  // and the sign is in its visible phase
 };
 
 #endif

@@ -141,6 +141,7 @@ GlucoseScreenState screenState() {
   state.reading = dexcom.reading;
   state.history = dexcom.history;
   state.noNewerReading = dexcom.noNewerReading;
+  state.attemptFailed = dexcom.error.kind != DexcomError::Kind::None;
 
   if (dexcom.loginStopped) {
     state.problem = "Dexcom " + dexcom.error.reason + ". Fix dexcom-friend.cfg and restart.";

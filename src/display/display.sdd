@@ -14,7 +14,14 @@ Owns:
 
 Must:
   The glucose value is large enough to read from across a room.
-  The trend is shown as an arrow next to the value.
+  The trend is shown as an arrow next to the value, unless the last attempt to read brought no new reading.
+  When the last attempt brought no new reading, because it failed or because Dexcom had nothing newer, a no-entry sign
+    takes the arrow's place next to a current value: a red disc with a white horizontal bar. It follows the result of
+    the last attempt, not the age of the reading, and stays until an attempt brings a new reading.
+  The no-entry sign blinks, 1 s shown and 1 s hidden, starting shown, by day and by night. Nothing else blinks: the
+    value stays steady in its band colour and does not move while the sign is hidden.
+  The no-entry sign is not shown without a current value.
+  There is a gap of at least 18 px between the value's last digit and the arrow or no-entry sign, whatever the digits.
   The age of the reading is shown, for example `3 min ago`.
   The value is coloured by band: urgent low, low, in range, high or very high, using thresholds from @Settings.
   Each band has its own distinct colour: urgent low red, low orange, in range green, high yellow, very high magenta.
@@ -42,7 +49,7 @@ Must:
   The drift follows a fixed back-and-forth path through all 81 offsets of the ±4 px grid. It starts at no offset,
     and each step changes one axis by 1 px.
   At every drift offset, all drawn content stays inside the panel.
-  The swap, the drift and the idle count continue correctly when `millis()` wraps around.
+  The swap, the drift, the idle count and the blinking continue correctly when `millis()` wraps around.
   Every screen, including status screens, is drawn in the rotation last given to @GlucoseScreen.setRotation: as
     laid out at 0°, or turned by 180°. Top and left in this spec are as the viewer sees the picture.
   A new rotation redraws the shown screen at once. The reading, the graph window, the brightness, the half swap, the
@@ -93,10 +100,10 @@ Must:
   After startup the window is 3 hours. The chosen window is not stored and lasts until the next restart.
   A changed window is drawn at once, without waiting for the next reading.
   After startup the brightness is the level from @Settings.
-  Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, the brightness
-    cycle, telling a swipe from a tap, the window steps, the graph's vertical scale and dot positions in each window,
-    the drift path, the half swap, night hours, the idle timeout and turning touch coordinates build and run on the
-    host, without display or touch code.
+  Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
+    sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
+    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout and
+    turning touch coordinates build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -128,12 +135,15 @@ Tasks:
   [x] #9 Show the clock on the glucose screen.
   [x] #10 Turn the display off after `idle_off_hours` of daytime without a touch, and back on at night.
   [x] #11 Draw every screen at 0° or 180°, and turn touch coordinates with the picture.
+  [x] #12 Blink a no-entry sign in place of the trend arrow when the last attempt brought no new reading.
+  [x] #13 Check on the board that the no-entry sign replaces the arrow and blinks.
+  [ ] #14 Check on the board how often a late reading shows the no-entry sign in normal use.
 
 Done when:
-  Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, the brightness
-    cycle, telling a swipe from a tap, the window steps, the graph's vertical scale and dot positions in each window,
-    the drift path, the half swap, night hours, the idle timeout and turning touch coordinates are covered by native
-    tests that pass with `pio test -e native`.
+  Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
+    sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
+    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout and
+    turning touch coordinates are covered by native tests that pass with `pio test -e native`.
 
 Scenario: swipe while upside down
   Given the rotation is 180° and the graph shows 3 hours
@@ -151,6 +161,22 @@ Scenario: stale reading
   When the screen updates
   Then the glucose value is not shown as current
   And the screen says there is no recent data and how old the last reading is
+
+Scenario: attempt without a new reading
+  Given the last reading is 6 minutes old and in range, with a flat trend
+  When an attempt fails, or succeeds without a newer reading
+  Then a blinking no-entry sign is shown in place of the trend arrow
+  And the value is steady in the in-range colour
+
+Scenario: new reading after a missed one
+  Given the no-entry sign is shown
+  When an attempt brings a new reading
+  Then the trend arrow of the new reading is shown at once, without blinking
+
+Scenario: no-entry sign ends with the current value
+  Given the no-entry sign is shown
+  When the last reading becomes older than 15 minutes
+  Then the screen says there is no recent data, without the no-entry sign
 
 Scenario: graph with a missing reading
   Given readings every 5 minutes over the last hour except one 20 minutes ago

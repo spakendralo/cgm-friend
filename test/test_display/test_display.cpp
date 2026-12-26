@@ -581,6 +581,85 @@ void test_idle_count_survives_a_millis_wrap() {
   TEST_ASSERT_EQUAL(10 * 60, runMinutes(idle, brightness, 9 * 60, 11 * 60, start));
 }
 
+// A current in-range reading 6 minutes old, after an attempt that brought it.
+GlucoseScreenState currentState() {
+  GlucoseScreenState state;
+  state.clockSet = true;
+  state.nowMs = 1000LL * MINUTE_MS;
+  state.hasReading = true;
+  state.reading = reading(120);
+  state.reading.timestampMs = state.nowMs - 6LL * MINUTE_MS;
+  return state;
+}
+
+// Scenario: attempt without a new reading
+void test_no_entry_sign_after_an_attempt_without_a_new_reading() {
+  GlucoseScreenState state = currentState();
+  // The age alone does not show the sign.
+  TEST_ASSERT_FALSE(display::showsNoEntry(state));
+  state.attemptFailed = true;
+  TEST_ASSERT_TRUE(display::showsNoEntry(state));
+  state.attemptFailed = false;
+  state.noNewerReading = true;
+  TEST_ASSERT_TRUE(display::showsNoEntry(state));
+}
+
+// Scenario: new reading after a missed one
+void test_no_entry_sign_ends_with_a_new_reading() {
+  GlucoseScreenState state = currentState();
+  state.noNewerReading = true;
+  TEST_ASSERT_TRUE(display::showsNoEntry(state));
+  state.noNewerReading = false;
+  state.reading.timestampMs = state.nowMs;
+  TEST_ASSERT_FALSE(display::showsNoEntry(state));
+}
+
+// Scenario: no-entry sign ends with the current value
+void test_no_entry_sign_only_with_a_current_value() {
+  GlucoseScreenState state = currentState();
+  state.attemptFailed = true;
+  state.reading.timestampMs = state.nowMs - 15LL * MINUTE_MS;
+  TEST_ASSERT_TRUE(display::showsNoEntry(state));
+  state.reading.timestampMs -= 1;
+  TEST_ASSERT_FALSE(display::showsNoEntry(state));
+
+  state = currentState();
+  state.attemptFailed = true;
+  state.hasReading = false;
+  TEST_ASSERT_FALSE(display::showsNoEntry(state));
+
+  state = currentState();
+  state.attemptFailed = true;
+  state.clockSet = false;
+  TEST_ASSERT_FALSE(display::showsNoEntry(state));
+}
+
+void test_blink_is_one_second_shown_and_one_second_hidden() {
+  display::Blink blink;
+  TEST_ASSERT_FALSE(blink.update(400, false));
+  TEST_ASSERT_TRUE(blink.update(500, true));
+  TEST_ASSERT_TRUE(blink.update(1499, true));
+  TEST_ASSERT_FALSE(blink.update(1500, true));
+  TEST_ASSERT_FALSE(blink.update(2499, true));
+  // A late call does not shift the phases after it.
+  TEST_ASSERT_TRUE(blink.update(2900, true));
+  TEST_ASSERT_FALSE(blink.update(3500, true));
+  // It ends at once, and starts visible the next time.
+  TEST_ASSERT_FALSE(blink.update(3600, false));
+  TEST_ASSERT_TRUE(blink.update(3700, true));
+  TEST_ASSERT_TRUE(blink.update(4699, true));
+  TEST_ASSERT_FALSE(blink.update(4700, true));
+}
+
+void test_blink_survives_a_millis_wrap() {
+  display::Blink blink;
+  const uint32_t start = 0xFFFFFFFFu - 499;  // wraps half a second in
+  TEST_ASSERT_TRUE(blink.update(start, true));
+  TEST_ASSERT_TRUE(blink.update(start + 999, true));
+  TEST_ASSERT_FALSE(blink.update(start + 1000, true));
+  TEST_ASSERT_TRUE(blink.update(start + 2000, true));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -624,5 +703,10 @@ int main() {
   RUN_TEST(test_no_idle_timeout_while_the_local_time_is_unknown);
   RUN_TEST(test_idle_timeout_of_zero_never_turns_off);
   RUN_TEST(test_idle_count_survives_a_millis_wrap);
+  RUN_TEST(test_no_entry_sign_after_an_attempt_without_a_new_reading);
+  RUN_TEST(test_no_entry_sign_ends_with_a_new_reading);
+  RUN_TEST(test_no_entry_sign_only_with_a_current_value);
+  RUN_TEST(test_blink_is_one_second_shown_and_one_second_hidden);
+  RUN_TEST(test_blink_survives_a_millis_wrap);
   return UNITY_END();
 }
