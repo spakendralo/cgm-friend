@@ -5,6 +5,7 @@
 #include <FS.h>
 #include <SD_MMC.h>
 #include <TouchDrvCST.hpp>
+#include <sensor/imu/qmi8658/SensorQMI8658.hpp>
 #include <Wire.h>
 
 // Pins (Waveshare pin_config.h)
@@ -35,8 +36,13 @@ constexpr uint8_t BRIGHTNESS_LEVELS[] = {255, 128, 32, 0};
 constexpr size_t BRIGHTNESS_COUNT = sizeof(BRIGHTNESS_LEVELS);
 
 constexpr int16_t TEXT_X = 24;
-constexpr int16_t LINE_HEIGHT = 22;
-constexpr int16_t TOUCH_AREA_Y = 300;
+constexpr int16_t LINE_HEIGHT = 20;
+constexpr int16_t REPORT_GAP = 2;
+constexpr int16_t TOUCH_AREA_Y = 330;    // below the seven reports
+constexpr int16_t TOUCH_AREA_END = 400;  // the accelerometer line is below it
+constexpr int16_t ACCEL_Y = 410;
+constexpr uint32_t ACCEL_INTERVAL_MS = 200;
+constexpr float GRAVITY = 9.80665f;
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
     PIN_LCD_CS, PIN_LCD_SCLK,
@@ -44,9 +50,12 @@ Arduino_DataBus *bus = new Arduino_ESP32QSPI(
 Arduino_CO5300 *gfx = new Arduino_CO5300(
     bus, GFX_NOT_DEFINED, 0, LCD_WIDTH, LCD_HEIGHT, LCD_COL_OFFSET, 0, 0, 0);
 TouchDrvCSTXXX touch;
+SensorQMI8658 imu;
 
 bool displayReady = false;
 bool touchReady = false;
+bool imuReady = false;
+uint32_t lastAccelMs = 0;
 size_t brightnessIndex = 0;
 bool wasPressed = false;
 volatile uint32_t touchIntPulses = 0;
@@ -72,7 +81,7 @@ void report(bool ok, const char *name, const char *detail) {
   gfx->setTextColor(RGB565_LIGHTGREY);
   gfx->setCursor(TEXT_X + 12, nextLineY);
   gfx->print(detail);
-  nextLineY += LINE_HEIGHT + 6;
+  nextLineY += LINE_HEIGHT + REPORT_GAP;
 }
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
@@ -182,6 +191,54 @@ void checkTouch() {
   report(true, "touch 0x15", detail);
 }
 
+void checkImu() {
+  Wire.beginTransmission(QMI8658_L_SLAVE_ADDRESS);
+  if (Wire.endTransmission() != 0) {
+    report(false, "motion 0x6B", "no answer on I2C");
+    return;
+  }
+  if (!imu.begin(Wire, QMI8658_L_SLAVE_ADDRESS)) {  // Wire is already running on SDA 15 / SCL 14.
+    report(false, "motion 0x6B", "driver init failed");
+    return;
+  }
+  const uint8_t id = imu.getChipID();
+  if (!imu.configAccel(AccelFullScaleRange::FS_2G, 31.25f) || !imu.enableAccel()) {
+    report(false, "motion 0x6B", "accelerometer setup failed");
+    return;
+  }
+  imuReady = true;
+  char detail[48];
+  snprintf(detail, sizeof(detail), "QMI8658, id 0x%02X", id);
+  report(true, "motion 0x6B", detail);
+}
+
+// Shows the acceleration in g and the axis with the largest value, so the owner can see which axis points up.
+void showAccel() {
+  AccelerometerData accel;
+  if (!imu.readAccel(accel)) {
+    Serial.println("accel read failed");
+    return;
+  }
+  const float g[3] = {accel.mps2.x / GRAVITY, accel.mps2.y / GRAVITY, accel.mps2.z / GRAVITY};
+  size_t axis = 0;
+  for (size_t i = 1; i < 3; ++i) {
+    if (fabsf(g[i]) > fabsf(g[axis])) {
+      axis = i;
+    }
+  }
+  char line[40];
+  snprintf(line, sizeof(line), "x%+.2f y%+.2f z%+.2f %c%c", g[0], g[1], g[2], g[axis] < 0 ? '-' : '+',
+           "XYZ"[axis]);
+  Serial.printf("accel g %s\n", line);
+  if (displayReady) {
+    gfx->fillRect(0, ACCEL_Y, LCD_WIDTH, LINE_HEIGHT, RGB565_BLACK);
+    gfx->setTextSize(2);
+    gfx->setTextColor(RGB565_CYAN);
+    gfx->setCursor(TEXT_X, ACCEL_Y);
+    gfx->print(line);
+  }
+}
+
 void setBrightnessLevel(size_t index) {
   brightnessIndex = index;
   gfx->setBrightness(BRIGHTNESS_LEVELS[brightnessIndex]);
@@ -191,7 +248,7 @@ void showTap(uint16_t x, uint16_t y) {
   const uint8_t level = BRIGHTNESS_LEVELS[brightnessIndex];
   const unsigned long pulses = touchIntPulses;
   Serial.printf("tap x=%u y=%u -> brightness %u (INT pulses so far: %lu)\n", x, y, level, pulses);
-  gfx->fillRect(0, TOUCH_AREA_Y, LCD_WIDTH, LCD_HEIGHT - TOUCH_AREA_Y, RGB565_BLACK);
+  gfx->fillRect(0, TOUCH_AREA_Y, LCD_WIDTH, TOUCH_AREA_END - TOUCH_AREA_Y, RGB565_BLACK);
   gfx->setTextSize(2);
   gfx->setTextColor(RGB565_CYAN);
   gfx->setCursor(TEXT_X, TOUCH_AREA_Y + 10);
@@ -228,6 +285,7 @@ void setup() {
   report(expanderOk, "IO expander 0x20", expanderDetail);
   checkSdCard(expanderOk);
   checkTouch();
+  checkImu();
 
   if (displayReady) {
     gfx->setTextSize(2);
@@ -236,6 +294,9 @@ void setup() {
     gfx->print(touchReady ? "tap to cycle brightness" : "no touch: no brightness test");
   }
   Serial.println("Checks done. Tap the screen to cycle brightness 255/128/32/off.");
+  if (imuReady) {
+    Serial.println("Stand the board with the text upright, then upside down, and note the axis that shows about 1 g.");
+  }
 }
 
 void loop() {
@@ -247,6 +308,10 @@ void loop() {
       showTap(points.getPoint(0).x, points.getPoint(0).y);
     }
     wasPressed = pressed;
+  }
+  if (imuReady && millis() - lastAccelMs >= ACCEL_INTERVAL_MS) {
+    lastAccelMs = millis();
+    showAccel();
   }
   delay(20);
 }

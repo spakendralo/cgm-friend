@@ -63,8 +63,25 @@ touch.disableAutoSleep();
 - Touch coordinates match the display's pixels as they come from the driver: no swap, mirror or scaling is needed.
 - One tap is read as one tap when a press is detected as a change from no touch points to at least one. No debounce is needed.
 
+### Motion sensor (confirmed on the board 2026-12-26)
+- **QMI8658** on the shared I2C bus at address `0x6B` (`QMI8658_L_SLAVE_ADDRESS`), chip ID `0x05`.
+- SensorLib@0.5.2 drives it through `sensor/imu/qmi8658/SensorQMI8658.hpp`. The top-level `SensorQMI8658.hpp` is deprecated; don't use it.
+```cpp
+#include <sensor/imu/qmi8658/SensorQMI8658.hpp>
+SensorQMI8658 imu;
+imu.begin(Wire, QMI8658_L_SLAVE_ADDRESS);           // Wire already runs on SDA 15 / SCL 14
+imu.configAccel(AccelFullScaleRange::FS_2G, 31.25f);
+imu.enableAccel();
+// imu.readAccel(data): data.mps2.x/y/z in m/s²
+```
+- Axes, relative to the picture as drawn at rotation 0:
+  - Upright, standing on the short bottom edge of the screen: x ≈ +1 g.
+  - Upside down, on the other short edge: x ≈ −1 g.
+  - Flat on its back, screen up: z ≈ −1 g.
+  - So x runs along the long side of the screen (the picture's vertical axis), positive when upright, and y along the short side.
+
 ### Hardware check sketch
-`src/hwcheck/hwcheck.cpp` checks the display, IO expander, microSD, touch and brightness: `pio run -e hwcheck -t upload`.
+`src/hwcheck/hwcheck.cpp` checks the display, IO expander, microSD, touch, brightness and the motion sensor: `pio run -e hwcheck -t upload`.
 
 ## Toolchain
 - **IDE:** CLion with the PlatformIO plugin. PlatformIO Core is installed with Homebrew.

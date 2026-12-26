@@ -238,6 +238,32 @@ void test_classify_touch() {
   TEST_ASSERT_EQUAL(static_cast<int>(display::Touch::Tap), static_cast<int>(display::classifyTouch(100, 100, 30, 170)));
 }
 
+void test_turn_touch() {
+  display::Point p = display::turnTouch(10, 20, false);
+  TEST_ASSERT_EQUAL(10, p.x);
+  TEST_ASSERT_EQUAL(20, p.y);
+  p = display::turnTouch(10, 20, true);
+  TEST_ASSERT_EQUAL(357, p.x);
+  TEST_ASSERT_EQUAL(427, p.y);
+  p = display::turnTouch(0, 0, true);
+  TEST_ASSERT_EQUAL(367, p.x);
+  TEST_ASSERT_EQUAL(447, p.y);
+  p = display::turnTouch(367, 447, true);
+  TEST_ASSERT_EQUAL(0, p.x);
+  TEST_ASSERT_EQUAL(0, p.y);
+}
+
+// The viewer of an upside-down picture swipes to their left: on the panel the finger moves to the right.
+void test_swipe_while_upside_down() {
+  const display::Point start = display::turnTouch(100, 200, true);
+  const display::Point end = display::turnTouch(190, 210, true);
+  const display::Touch t = display::classifyTouch(start.x, start.y, end.x, end.y);
+  TEST_ASSERT_TRUE(t == display::Touch::SwipeLeft);
+  const display::TouchOutcome outcome = display::applyTouch(t, 0, display::GRAPH_WINDOW_START);
+  TEST_ASSERT_EQUAL(6, display::GRAPH_HOURS[outcome.window]);
+  TEST_ASSERT_EQUAL(0, outcome.brightness);
+}
+
 void test_swipes_step_the_window_and_stop_at_the_ends() {
   const size_t high = 0;
   size_t w = display::GRAPH_WINDOW_START;
@@ -572,6 +598,8 @@ int main() {
   RUN_TEST(test_window_limits_which_readings_are_drawn);
   RUN_TEST(test_dot_positions_in_each_window);
   RUN_TEST(test_classify_touch);
+  RUN_TEST(test_turn_touch);
+  RUN_TEST(test_swipe_while_upside_down);
   RUN_TEST(test_swipes_step_the_window_and_stop_at_the_ends);
   RUN_TEST(test_taps_step_the_brightness_only);
   RUN_TEST(test_any_touch_turns_the_display_on_at_high);

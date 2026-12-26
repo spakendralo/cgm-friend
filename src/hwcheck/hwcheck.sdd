@@ -2,7 +2,7 @@ Spec: Hardware Check
 
 Purpose:
   A bench sketch, built as its own PlatformIO environment `hwcheck`, that confirms the board facts the firmware
-    relies on: the IO expander, the microSD card, CST820 touch and display brightness.
+    relies on: the IO expander, the microSD card, CST820 touch, display brightness and the QMI8658 motion sensor.
   It is a diagnostic for the owner, separate from the dexcom-friend firmware.
 
 Owns:
@@ -15,6 +15,10 @@ Must:
   The microSD check reports the card type and size, and whether `/dexcom-friend.cfg` exists and its size.
   Each tap shows its coordinates and steps the brightness through the cycle high (255), medium (128), low (32), off.
   A tap while the display is off sets it back to high.
+  The motion sensor check reports whether the QMI8658 answers at I2C address `0x6B` and its chip ID.
+  After the checks, the accelerometer's x, y and z in g are shown on the screen and printed to serial about five
+    times a second, with the axis that has the largest value and its sign, so the owner can tell which axis points to
+    the top of the picture.
   A failed check does not stop the other checks.
 
 Must not:
@@ -24,6 +28,7 @@ Must not:
 Depends on:
   @Arduino_CO5300
   @TouchDrvCSTXXX
+  @SensorQMI8658
   @SD_MMC
 
 Done when:
@@ -34,6 +39,12 @@ Scenario: card with settings file
   When the sketch starts
   Then the screen shows the card type and size
   And it says the settings file exists, with its size in bytes
+
+Scenario: motion sensor axes
+  Given the motion sensor check passed
+  When the owner stands the board on its bottom edge, with the check text upright
+  Then the shown axis with the largest value is about `1` g, with its sign
+  And turning the board upside down shows the same axis with the opposite sign
 
 Scenario: tap cycles brightness
   Given the display is at high brightness

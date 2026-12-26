@@ -174,6 +174,13 @@ int16_t graphDotRadius(size_t window) {
   return RADIUS[window];
 }
 
+Point turnTouch(int16_t x, int16_t y, bool upsideDown) {
+  if (!upsideDown) {
+    return {x, y};
+  }
+  return {static_cast<int16_t>(PANEL_WIDTH - 1 - x), static_cast<int16_t>(PANEL_HEIGHT - 1 - y)};
+}
+
 Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY) {
   const int dx = endX - startX;
   const int dy = endY - startY;
@@ -291,8 +298,8 @@ constexpr int8_t PIN_LCD_SDIO0 = 4;
 constexpr int8_t PIN_LCD_SDIO1 = 5;
 constexpr int8_t PIN_LCD_SDIO2 = 6;
 constexpr int8_t PIN_LCD_SDIO3 = 7;
-constexpr int16_t WIDTH = 368;
-constexpr int16_t HEIGHT = 448;
+constexpr int16_t WIDTH = display::PANEL_WIDTH;
+constexpr int16_t HEIGHT = display::PANEL_HEIGHT;
 constexpr uint8_t COL_OFFSET = 16;
 
 constexpr int16_t MARGIN = 16;
@@ -530,6 +537,24 @@ void GlucoseScreen::shiftFrame(int dx, int dy) {
   }
 }
 
+// Turns the frame buffer contents by 180°. A frame drifted by (dx, dy) ends up drifted by (-dx, -dy) on the panel,
+// which is (dx, dy) as the viewer of the turned picture sees it.
+void GlucoseScreen::turnFrame() {
+  uint16_t *fb = canvas_->getFramebuffer();
+  std::reverse(fb, fb + static_cast<size_t>(WIDTH) * HEIGHT);
+}
+
+void GlucoseScreen::setRotation(bool upsideDown) {
+  if (upsideDown == upsideDown_) {
+    return;
+  }
+  upsideDown_ = upsideDown;
+  if (ready_ && !shownKey_.empty()) {
+    turnFrame();
+    canvas_->flush();
+  }
+}
+
 void GlucoseScreen::poll() {
   updateClock();
   const size_t brightness = idle_.update(millis(), dayPart_, brightnessIndex_);
@@ -540,7 +565,9 @@ void GlucoseScreen::poll() {
   if (ready_ && !shownKey_.empty()) {
     const display::Offset offset = display::driftOffset(minute_);
     if (offset != shownOffset_) {
-      shiftFrame(offset.dx - shownOffset_.dx, offset.dy - shownOffset_.dy);
+      // On the panel, an upside-down picture moves the other way.
+      const int sign = upsideDown_ ? -1 : 1;
+      shiftFrame(sign * (offset.dx - shownOffset_.dx), sign * (offset.dy - shownOffset_.dy));
       shownOffset_ = offset;
       canvas_->flush();
     }
@@ -554,8 +581,10 @@ void GlucoseScreen::poll() {
   const bool pressed = points.hasPoints();
   if (pressed) {
     const TouchPoint &p = points.getPoint(0);
-    touchLastX_ = static_cast<int16_t>(p.x);
-    touchLastY_ = static_cast<int16_t>(p.y);
+    const display::Point turned =
+        display::turnTouch(static_cast<int16_t>(p.x), static_cast<int16_t>(p.y), upsideDown_);
+    touchLastX_ = turned.x;
+    touchLastY_ = turned.y;
     if (!wasPressed_) {
       touchStartX_ = touchLastX_;
       touchStartY_ = touchLastY_;
@@ -747,6 +776,9 @@ void GlucoseScreen::present(const std::string &key) {
   shownKey_ = key;
   shownOffset_ = display::driftOffset(minute_);
   shiftFrame(shownOffset_.dx, shownOffset_.dy);
+  if (upsideDown_) {
+    turnFrame();
+  }
   canvas_->flush();
 }
 

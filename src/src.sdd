@@ -11,13 +11,14 @@ Structure:
   ./settings: Settings file on the microSD card
   ./wifi: Wi-Fi connection management and network time
   ./timezone: POSIX time zone strings and the UTC offset they give
+  ./orientation: Motion sensor and the choice of screen rotation
   ./hwcheck: Bench sketch that checks the board hardware, built as its own environment
 
 Owns:
   ./main.cpp
 
 Must:
-  Startup order is: display, settings, Wi-Fi, Dexcom Share.
+  Startup order is: display, settings, orientation, Wi-Fi, Dexcom Share.
   The display can show a status message before any network connection exists.
   No module blocks the main loop for more than about 1 second, so the screen and touch stay responsive.
   Pins are defined as constants in the firmware and not taken from the board variant.

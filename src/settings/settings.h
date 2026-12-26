@@ -13,6 +13,8 @@ struct SettingsResult;
 struct Settings {
   enum class Region { US, OUS, JP };
   enum class Brightness { High, Medium, Low };
+  // `auto` follows the motion sensor; the others fix the picture upright or upside down.
+  enum class Rotation { Auto, Upright, UpsideDown };
 
   // Thresholds in the chosen unit: whole mg/dL, or tenths of mmol/L (`39` means 3,9 mmol/L).
   struct Thresholds {
@@ -45,6 +47,7 @@ struct Settings {
   uint16_t nightEndMinute = 7 * 60;
   // Daytime hours without a touch before the display turns off; 0 never turns it off.
   uint8_t idleOffHours = 6;
+  Rotation rotation = Rotation::Auto;
 
   static Thresholds defaultThresholds(GlucoseUnit unit);
 

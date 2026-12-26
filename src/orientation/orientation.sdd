@@ -1,0 +1,70 @@
+Spec: Screen Orientation
+
+Purpose:
+  Read the board's QMI8658 motion sensor and choose the screen rotation, 0° or 180°, that keeps the picture upright.
+
+Owns:
+  ./orientation.h
+  ./orientation.cpp
+  /test/test_orientation/test_orientation.cpp
+  @Orientation
+  @OrientationTracker
+
+Must:
+  The sensor is the QMI8658 at I2C address `0x6B`, on the I2C bus already started for touch.
+  The rotation is chosen from gravity along the picture's vertical axis: 0° when the top of the upright picture
+    points up, 180° when it points down.
+  A position counts only when gravity along the vertical axis is at least `0.5` g, about 30° from lying flat, and
+    larger than gravity along the horizontal axis. Lying flat or on a long edge counts as no position and keeps the
+    current rotation.
+  The first position seen after startup sets the rotation at once. After that, a new rotation is chosen only once
+    every sample for 1.5 s has shown it; a sample with another or no position restarts that time.
+  The sensor is read about every 100 ms, without waiting for it, so the main loop is not held up.
+  With `rotation` set to `0` or `180` in @Settings, that rotation is used and the sensor is not started.
+  When the sensor does not answer or its setup fails, the rotation stays 0° and the reason is printed to serial once.
+  A failed read keeps the current rotation and restarts the hold time.
+  The hold time is measured with `millis()` differences, so a wrap does not disturb it.
+  The choice of rotation from gravity values, the threshold, the hold time and the first position build and run on
+    the host, without sensor code.
+
+Must not:
+  Draw on the display or change the brightness itself.
+
+Depends on:
+  @Settings
+  @SensorQMI8658
+
+Exposes:
+  @Orientation.begin
+  @Orientation.poll
+  @OrientationTracker
+
+Tasks:
+  [x] #1 Map the sensor's axes to the picture, from the hardware check on the board.
+  [x] #2 Choose the rotation from the sensor, with the hold time.
+
+Done when:
+  The choice of rotation, the threshold, the hold time and the first position are covered by native tests that pass
+    with `pio test -e native`.
+  Turning the board upside down and back has been checked on the board.
+
+Scenario: turned upside down
+  Given the device stands upright at 0°
+  When it is turned upside down and held there
+  Then the rotation is still 0° after 1 s
+  And it is 180° after 1.5 s
+
+Scenario: bumped
+  Given the device stands upright at 0°
+  When it is tipped upside down for 1 s and set back upright
+  Then the rotation stays 0°
+
+Scenario: lying flat
+  Given the rotation is 180°
+  When the device is laid flat on its back and left there
+  Then the rotation stays 180°
+
+Scenario: no sensor
+  Given the sensor does not answer at startup
+  Then the rotation is 0°
+  And serial output says the motion sensor was not found
