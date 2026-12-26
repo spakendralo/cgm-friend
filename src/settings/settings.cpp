@@ -25,6 +25,8 @@ constexpr const char *KEY_NIGHT_START = "night_start";
 constexpr const char *KEY_NIGHT_END = "night_end";
 constexpr const char *KEY_IDLE_OFF_HOURS = "idle_off_hours";
 constexpr const char *KEY_ROTATION = "rotation";
+constexpr const char *KEY_HIGH_REMINDER_MINUTES = "high_reminder_minutes";
+constexpr const char *KEY_LOW_REMINDER_MINUTES = "low_reminder_minutes";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -33,7 +35,7 @@ constexpr const char *KNOWN_KEYS[] = {
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
     KEY_BRIGHTNESS, KEY_TIMEZONE, KEY_NIGHT_START, KEY_NIGHT_END, KEY_IDLE_OFF_HOURS,
-    KEY_ROTATION,
+    KEY_ROTATION, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -48,6 +50,8 @@ constexpr size_t WIFI_PASSWORD_MIN = 8;
 constexpr size_t WIFI_PASSWORD_MAX = 64;
 
 constexpr int IDLE_OFF_HOURS_MAX = 99;
+// Below the 6 hours the reading history holds, so a reminder can be reached from the history alone.
+constexpr int REMINDER_MINUTES_MAX = 300;
 
 bool isBlank(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
@@ -162,9 +166,10 @@ bool parseTimeOfDay(const std::string &s, uint16_t &out) {
   return true;
 }
 
-// A whole number from 0 to IDLE_OFF_HOURS_MAX.
-bool parseIdleHours(const std::string &s, uint8_t &out) {
-  if (s.empty() || s.size() > 2) {
+// A whole number from 0 to `max`, without more digits than `max` has.
+template <typename T>
+bool parseCount(const std::string &s, int max, T &out) {
+  if (s.empty() || s.size() > std::to_string(max).size()) {
     return false;
   }
   int value = 0;
@@ -174,10 +179,10 @@ bool parseIdleHours(const std::string &s, uint8_t &out) {
     }
     value = value * 10 + (c - '0');
   }
-  if (value > IDLE_OFF_HOURS_MAX) {
+  if (value > max) {
     return false;
   }
-  out = static_cast<uint8_t>(value);
+  out = static_cast<T>(value);
   return true;
 }
 
@@ -346,7 +351,7 @@ SettingsResult Settings::parse(const std::string &text) {
     problem(has(KEY_NIGHT_END) ? KEY_NIGHT_END : KEY_NIGHT_START, "must differ from the other night time");
   }
 
-  if (has(KEY_IDLE_OFF_HOURS) && !parseIdleHours(value(KEY_IDLE_OFF_HOURS), s.idleOffHours)) {
+  if (has(KEY_IDLE_OFF_HOURS) && !parseCount(value(KEY_IDLE_OFF_HOURS), IDLE_OFF_HOURS_MAX, s.idleOffHours)) {
     problem(KEY_IDLE_OFF_HOURS, "must be a whole number of hours from 0 to 99");
   }
 
@@ -362,6 +367,14 @@ SettingsResult Settings::parse(const std::string &text) {
       problem(KEY_ROTATION, "must be auto, 0 or 180");
     }
   }
+
+  auto reminderLimit = [&](const char *key, uint16_t &target) {
+    if (has(key) && !parseCount(value(key), REMINDER_MINUTES_MAX, target)) {
+      problem(key, "must be a whole number of minutes from 0 to 300");
+    }
+  };
+  reminderLimit(KEY_HIGH_REMINDER_MINUTES, s.highReminderMinutes);
+  reminderLimit(KEY_LOW_REMINDER_MINUTES, s.lowReminderMinutes);
 
   bool unitKnown = true;
   if (has(KEY_UNIT)) {

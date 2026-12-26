@@ -33,6 +33,7 @@ below describes the target state.
 - `glucose-viewing#BR-2`: the device applies the staleness limit in `FR-4`.
 - `glucose-viewing#BR-3`: connection and login failures reach the screen as readable messages.
 - `glucose-viewing#BR-4`: the unit is a stored setting; the value's number format identifies it, without a unit label.
+- `glucose-viewing#BR-5`: the glucose screen shows a reminder after the time limits in `FR-16`.
 - `glucose-viewing#CON-1`: the instructions screen, shown until a settings file exists, includes the notice.
 - `glucose-viewing#CON-2`: the device connects only to the configured Dexcom region, without a server in between.
 
@@ -70,8 +71,8 @@ below describes the target state.
     - **Verified by:** `AC-6`
 - **FR-7 - MUST:** Each tap on the screen steps to the next brightness level in a fixed cycle that ends with the
   display off: high (255), medium (128), low (32), off. A tap while the display is off starts the cycle again at high,
-  unless the idle timeout turned it off (`FR-13`). After power-up the display starts at low, unless the settings file
-  names another level.
+  unless the idle timeout turned it off (`FR-13`). A tap that snoozes a reminder (`FR-16`) does not step it. After
+  power-up the display starts at low, unless the settings file names another level.
     - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level); ISSUE-15
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
@@ -122,7 +123,8 @@ below describes the target state.
 - **FR-13 - MUST:** During the day, when the display is on and nobody has touched it for a configurable number of
   hours, 6 by default, the display turns off. Only daytime counts toward the timeout: night, a configurable span of
   local time from 22:00 to 07:00 by default, and any time while the local time is unknown (`FR-12`) pause it. A
-  display turned off this way turns back on at its earlier brightness when it is touched or when night begins; that
+  display turned off this way turns back on at its earlier brightness when it is touched, when night begins or when a
+  reminder appears (`FR-16`); that
   touch does not also step the brightness or switch the graph window. A timeout of 0 hours disables this. The device
   keeps fetching readings while the display is off.
     - **Source:** ISSUE-15 (save the panel while nobody is looking, less burn-in; stay on at night as a bedside
@@ -152,6 +154,17 @@ below describes the target state.
       night)
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-17`
+
+- **FR-16 - MUST:** When the readings have been above the high threshold for 2 hours, or below the low threshold for
+  30 minutes, the glucose screen shows a reminder such as `High for 2 h` or `Low for 35 min` below the age. Both
+  limits are settings in minutes, and 0 turns that reminder off. The reminder is hidden while the trend already points
+  back toward range, and is never shown for a stale reading (`FR-4`). A tap while it is shown snoozes it for the length
+  of its limit and does nothing else. A reminder that appears turns the display back on if the idle timeout turned it
+  off (`FR-13`), but not if the owner turned it off by tapping.
+    - **Source:** glucose-viewing#BR-5; ISSUE-13; owner decisions, 2026-12-26 (high and low only, a note snoozed by a
+      tap, wake only after the idle timeout, default limits)
+    - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
+    - **Verified by:** `AC-18`
 
 ## Quality Requirements
 
@@ -336,6 +349,21 @@ over NTP (`DEC-7`).
       edge the picture stays as it was, sideways.
     - **Source:** ISSUE-17; owner decisions, 2026-12-26
 
+- **DEC-15 - Derive reminders from the reading history**
+    - **Context:** `FR-16` needs to know how long the value has been out of range, also right after a restart, and must
+      not count time without readings.
+    - **Decision:** The time runs from the first to the newest of the consecutive out-of-range readings in the 6-hour
+      history, by their own timestamps. One reading back in range, or more than 15 minutes between two readings, ends
+      the run. A run that outgrows the history keeps its known start. Limits go up to 300 minutes, so that a run in the
+      history alone can reach them.
+    - **Alternatives:** A timer started when a threshold is crossed, which forgets everything at a restart and counts
+      outages; reporting long flat lines as a possible sensor problem, which cannot be told from a steady night;
+      reminding only when the value is also flat, which misses a slowly wandering high.
+    - **Consequences:** An outage filled in by the next fetch does not interrupt a run. After a restart, a run longer
+      than 6 hours is shown shorter than it was. A value hovering around a threshold may never trigger a reminder.
+    - **Source:** ISSUE-13; owner decisions, 2026-12-26 (triggers and snooze); ASSUMPTION: the 15-minute gap follows the
+      staleness limit in `FR-4`
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -384,6 +412,9 @@ over NTP (`DEC-7`).
 - **AC-17:** With the Wi-Fi switched off, the next attempt to fetch replaces the trend arrow with a no-entry sign that
   blinks evenly, while the value stays steady in the same colour and place. After the Wi-Fi is back, the next new
   reading brings the arrow back. If no reading arrives, the sign disappears together with the value (`AC-4`).
+- **AC-18:** With `high_reminder_minutes=10` and `high` set below the current value, `High for 10 min` or longer appears
+  within about 15 minutes unless the trend points down. A tap removes it without changing the brightness, the next tap
+  steps the brightness, and the reminder returns about 10 minutes later.
 
 ## Risks
 

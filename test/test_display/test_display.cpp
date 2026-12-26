@@ -660,6 +660,192 @@ void test_blink_survives_a_millis_wrap() {
   TEST_ASSERT_TRUE(blink.update(start + 2000, true));
 }
 
+namespace {
+
+constexpr int64_t REMINDER_MIN_MS = 60000;
+constexpr int64_t T0 = 1766700000000LL;  // minute 0 of the reminder tests
+
+// Adds readings of `mgdl` every 5 minutes from minute `from` to minute `to`, both included.
+void addRun(GlucoseHistory &h, int from, int to, uint16_t mgdl, GlucoseTrend trend = GlucoseTrend::Flat) {
+  for (int m = from; m <= to; m += 5) {
+    GlucoseReading r = reading(mgdl);
+    r.timestampMs = T0 + m * REMINDER_MIN_MS;
+    r.trend = trend;
+    h.add(r);
+  }
+}
+
+std::string remind(display::Reminder &reminder, const GlucoseHistory &h, int minute) {
+  return reminder.update(true, T0 + minute * REMINDER_MIN_MS, h);
+}
+
+display::Reminder newReminder(const Settings &settings = Settings()) {
+  display::Reminder reminder;
+  reminder.begin(settings);
+  return reminder;
+}
+
+void assertText(const char *expected, const std::string &actual) {
+  TEST_ASSERT_EQUAL_STRING(expected, actual.c_str());
+}
+
+}  // namespace
+
+void test_duration_text() {
+  assertText("35 min", display::formatDuration(35 * REMINDER_MIN_MS + 59999));
+  assertText("1 h", display::formatDuration(60 * REMINDER_MIN_MS));
+  assertText("2 h 5 min", display::formatDuration(125 * REMINDER_MIN_MS));
+}
+
+// Scenario: high for a long time
+void test_reminder_after_the_high_limit() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, -5, -5, 180);  // equal to `high` is in range
+  addRun(h, 0, 115, 181);
+  assertText("", remind(reminder, h, 119));
+  TEST_ASSERT_FALSE(reminder.isShown());
+  addRun(h, 120, 120, 300);  // very high counts as high
+  assertText("High for 2 h", remind(reminder, h, 121));
+  TEST_ASSERT_TRUE(reminder.isShown());
+}
+
+void test_reminder_after_the_low_limit() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 25, 65);
+  assertText("", remind(reminder, h, 26));
+  addRun(h, 30, 35, 50);  // urgent low counts as low
+  assertText("Low for 35 min", remind(reminder, h, 36));
+}
+
+void test_reminder_uses_the_value_as_drawn() {
+  Settings settings;
+  settings.unit = GlucoseUnit::MmolL;
+  settings.thresholds = MMOL;
+  display::Reminder reminder = newReminder(settings);
+  GlucoseHistory h;
+  addRun(h, 0, 120, 180);  // 10,0 is in range
+  assertText("", remind(reminder, h, 120));
+  h.clear();
+  addRun(h, 0, 120, 181);  // 10,1 mmol/L
+  assertText("High for 2 h", remind(reminder, h, 120));
+}
+
+void test_reminder_limit_of_zero_is_off() {
+  Settings settings;
+  settings.highReminderMinutes = 0;
+  display::Reminder reminder = newReminder(settings);
+  GlucoseHistory h;
+  addRun(h, 0, 300, 250);
+  assertText("", remind(reminder, h, 300));
+}
+
+// Scenario: already heading back
+void test_reminder_hidden_while_heading_back() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 120, 220);
+  assertText("High for 2 h", remind(reminder, h, 120));
+  for (GlucoseTrend trend : {GlucoseTrend::FortyFiveDown, GlucoseTrend::SingleDown, GlucoseTrend::DoubleDown}) {
+    addRun(h, 125, 125, 210, trend);
+    assertText("", remind(reminder, h, 125));
+  }
+  addRun(h, 130, 130, 210);
+  assertText("High for 2 h 10 min", remind(reminder, h, 130));
+  addRun(h, 135, 135, 215, GlucoseTrend::FortyFiveUp);
+  assertText("High for 2 h 15 min", remind(reminder, h, 135));
+
+  GlucoseHistory low;
+  addRun(low, 0, 30, 60, GlucoseTrend::FortyFiveUp);
+  assertText("", remind(reminder, low, 30));
+  addRun(low, 35, 35, 60, GlucoseTrend::FortyFiveDown);
+  assertText("Low for 35 min", remind(reminder, low, 35));
+}
+
+// Scenario: gap in the readings
+void test_a_gap_or_a_reading_in_range_ends_the_run() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory gap;
+  addRun(gap, 0, 120, 220);
+  addRun(gap, 140, 180, 220);
+  assertText("", remind(reminder, gap, 180));
+  // A gap of exactly 15 minutes is still covered by current readings.
+  reminder = newReminder();
+  GlucoseHistory small;
+  addRun(small, 0, 60, 220);
+  addRun(small, 75, 120, 220);
+  assertText("High for 2 h", remind(reminder, small, 120));
+
+  reminder = newReminder();
+  GlucoseHistory dip;
+  addRun(dip, 0, 180, 220);
+  addRun(dip, 100, 100, 175);
+  assertText("", remind(reminder, dip, 180));
+}
+
+void test_no_reminder_without_a_current_reading() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  assertText("", remind(reminder, h, 0));
+  addRun(h, 0, 120, 220);
+  assertText("", reminder.update(false, T0 + 120 * REMINDER_MIN_MS, h));
+  assertText("High for 2 h", remind(reminder, h, 135));  // 15 min old: still current
+  assertText("", remind(reminder, h, 136));
+  TEST_ASSERT_FALSE(reminder.isShown());
+  // The next fetch fills the outage.
+  addRun(h, 125, 145, 220);
+  assertText("High for 2 h 25 min", remind(reminder, h, 146));
+}
+
+void test_run_longer_than_the_history_keeps_its_start() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  for (int m = 0; m <= 480; m += 5) {
+    addRun(h, m, m, 220);
+    remind(reminder, h, m);
+  }
+  TEST_ASSERT_TRUE(h.readings[0].timestampMs > T0);
+  assertText("High for 8 h", remind(reminder, h, 480));
+  // After a restart only the history is known.
+  display::Reminder restarted = newReminder();
+  assertText("High for 5 h 55 min", remind(restarted, h, 480));
+}
+
+// Scenario: snooze by tap
+void test_snoozed_reminder_returns_after_its_limit() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 30, 60);
+  assertText("Low for 30 min", remind(reminder, h, 30));
+  reminder.snooze(T0 + 31 * REMINDER_MIN_MS);
+  TEST_ASSERT_FALSE(reminder.isShown());
+  addRun(h, 35, 60, 60);
+  assertText("", remind(reminder, h, 60));
+  assertText("Low for 1 h", remind(reminder, h, 61));
+}
+
+void test_the_sides_are_snoozed_separately() {
+  Settings settings;
+  settings.highReminderMinutes = 300;
+  display::Reminder reminder = newReminder(settings);
+  GlucoseHistory h;
+  addRun(h, 0, 300, 220);
+  assertText("High for 5 h", remind(reminder, h, 300));
+  reminder.snooze(T0 + 300 * REMINDER_MIN_MS);
+  addRun(h, 305, 335, 60);
+  assertText("Low for 30 min", remind(reminder, h, 335));
+}
+
+void test_only_a_tap_on_a_lit_display_snoozes() {
+  using display::Touch;
+  TEST_ASSERT_TRUE(display::snoozesReminder(Touch::Tap, 2, true));
+  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::Tap, 2, false));
+  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::Tap, display::BRIGHTNESS_OFF, true));
+  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::SwipeLeft, 2, true));
+  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::SwipeRight, 2, true));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -708,5 +894,17 @@ int main() {
   RUN_TEST(test_no_entry_sign_only_with_a_current_value);
   RUN_TEST(test_blink_is_one_second_shown_and_one_second_hidden);
   RUN_TEST(test_blink_survives_a_millis_wrap);
+  RUN_TEST(test_duration_text);
+  RUN_TEST(test_reminder_after_the_high_limit);
+  RUN_TEST(test_reminder_after_the_low_limit);
+  RUN_TEST(test_reminder_uses_the_value_as_drawn);
+  RUN_TEST(test_reminder_limit_of_zero_is_off);
+  RUN_TEST(test_reminder_hidden_while_heading_back);
+  RUN_TEST(test_a_gap_or_a_reading_in_range_ends_the_run);
+  RUN_TEST(test_no_reminder_without_a_current_reading);
+  RUN_TEST(test_run_longer_than_the_history_keeps_its_start);
+  RUN_TEST(test_snoozed_reminder_returns_after_its_limit);
+  RUN_TEST(test_the_sides_are_snoozed_separately);
+  RUN_TEST(test_only_a_tap_on_a_lit_display_snoozes);
   return UNITY_END();
 }

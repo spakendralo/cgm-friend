@@ -20,6 +20,7 @@ In scope:
 - Obtaining the latest reading from the CGM vendor's service.
 - Presenting its value, direction and age.
 - Making missing, old or failed data recognizable.
+- Pointing out that the value has stayed out of range for a long time (ISSUE-13; owner decision, 2026-12-26).
 
 Out of scope (confirmed by the owner, 2026-12-25):
 
@@ -44,6 +45,7 @@ The wearer is also the owner. Viewers are the wearer and other people near the d
 - **Age:** the time since the reading was measured, not since it was downloaded.
 - **Stale reading:** a reading too old to be presented as the current value.
 - **Range:** the band a value falls in, such as low, in range or high, divided by thresholds.
+- **Reminder:** a statement on the display that the value has been above or below range for a given time.
 - **mg/dL and mmol/L:** the two glucose units. 18 mg/dL is about 1 mmol/L.
 - **Dexcom Share:** Dexcom's cloud service that passes the wearer's readings to followers.
 - **Publisher account:** the wearer's Dexcom account, as opposed to a follower's account.
@@ -71,6 +73,12 @@ The wearer is also the owner. Viewers are the wearer and other people near the d
   are always positive whole numbers (for example `123`). No unit label is shown.
     - **Source:** owner instruction, 2026-12-25
     - **Verified by:** `AC-4`
+- **BR-5 - MUST:** When current readings have stayed above or below range for longer than a set time, and the value is
+  not already heading back, the viewer is reminded of it. A reminder states only which side of the range and for how
+  long (`CON-1`).
+    - **Source:** ISSUE-13 (an alert on crossing a threshold does not catch a value that stays there); owner decision,
+      2026-12-26
+    - **Verified by:** `AC-7`
 
 ## Safety and Privacy
 
@@ -103,6 +111,8 @@ Background and links: `docs/similar-projects.md`.
   mg/dL values never show a decimal, and no unit label appears.
 - **AC-5:** The notice required by `CON-1` is visible to the owner during first-time setup.
 - **AC-6:** A review of the solution's outgoing connections finds no other recipient of glucose data or credentials.
+- **AC-7:** After the value has stayed out of range for the set time without heading back, a viewer can tell from the
+  display on which side and for how long. The wording contains no advice.
 
 ## Open Issues
 

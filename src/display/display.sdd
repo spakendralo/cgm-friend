@@ -33,6 +33,22 @@ Must:
     value's place, with its detail below it on up to two lines.
   The status area holds up to three lines. Longer text ends with `...` on the third line. A connection problem takes
     the place of a note when both apply.
+  A reminder is shown when the newest readings without a break have all been above `high`, or all below `low`, for at
+    least `high_reminder_minutes` or `low_reminder_minutes` from @Settings. A limit of `0` turns that reminder off.
+  The time out of range runs from the first to the newest of those readings, by their own timestamps. A reading in
+    range or on the other side, or more than 15 minutes between two readings, is a break. When the run reaches back to
+    the oldest reading in @GlucoseHistory, a start already known from earlier updates is kept.
+  A reminder is hidden without a current value, and while the trend points back toward range: `FortyFiveDown`,
+    `SingleDown` or `DoubleDown` while high, `FortyFiveUp`, `SingleUp` or `DoubleUp` while low.
+  The reminder text states only the side and the time, for example `High for 2 h`, `High for 2 h 5 min` or
+    `Low for 35 min`. It is one centred line in the value's band colour at the top of the status area, in the font of
+    the detail text. A connection problem or note then has the two lines below it.
+  A tap while the display is on and a reminder is shown hides the reminder at once and does nothing else. The reminder
+    stays hidden for the length of its limit, and is then shown again if it still applies. The two sides are snoozed
+    separately. Swipes do not snooze.
+  When a reminder appears while the display is off from the idle timeout, the display turns back on at the level it
+    had before. A reminder never turns on a display that was turned off by tapping, and one already shown does not
+    hold off the idle timeout.
   The glucose screen shows a clock with the local time as `HH:MM` in 24-hour format with a leading zero, for example
     `07:05`, in the age font and the muted colour.
   With a current value, the clock is in the age row, before the age and separated from it by a gap, and the row is
@@ -84,7 +100,7 @@ Must:
   When requests succeed but Dexcom has no newer reading, the screen says so.
   A touch is judged when the finger lifts. It is a swipe when, between touch-down and lift, it moved at least 60 px
     horizontally and further horizontally than vertically. Every other touch is a tap.
-  Each tap steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
+  Each tap that does not snooze a reminder steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
   A tap or swipe while the display is off turns it on at high and changes nothing else, unless the idle timeout
     turned it off.
   During the day, when the display is on and nobody has touched it for `idle_off_hours` from @Settings, it turns off.
@@ -92,8 +108,8 @@ Must:
     again from zero. `idle_off_hours` of `0` turns this off.
   Night is from `night_start` up to `night_end` from @Settings, in the same local time as the clock. When
     `night_start` is later than `night_end`, night crosses midnight.
-  A display turned off by the idle timeout turns back on at the level it had before, when it is touched or when it
-    is night. That touch changes nothing else, and turning back on starts the idle count again from zero.
+  A display turned off by the idle timeout turns back on at the level it had before, when it is touched, when it
+    is night or when a reminder appears. That touch changes nothing else, and turning back on starts the idle count again from zero.
   While the display is on, a swipe to the left steps the window to the next longer one and a swipe to the right to the
     next shorter one, in the order 1, 3, 6 hours. A swipe beyond 1 or 6 hours changes nothing. A swipe never changes
     the brightness.
@@ -102,8 +118,8 @@ Must:
   After startup the brightness is the level from @Settings.
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
-    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout and
-    turning touch coordinates build and run on the host, without display or touch code.
+    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout,
+    reminders and their snooze, and turning touch coordinates build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -138,12 +154,14 @@ Tasks:
   [x] #12 Blink a no-entry sign in place of the trend arrow when the last attempt brought no new reading.
   [x] #13 Check on the board that the no-entry sign replaces the arrow and blinks.
   [ ] #14 Check on the board how often a late reading shows the no-entry sign in normal use.
+  [x] #15 Remind of a value that stays high or low, with a tap to snooze.
+  [ ] #16 Check on the board that the reminder is readable, fits above a two-line problem and is snoozed by a tap.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
-    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout and
-    turning touch coordinates are covered by native tests that pass with `pio test -e native`.
+    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout,
+    reminders and their snooze, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
 
 Scenario: swipe while upside down
   Given the rotation is 180° and the graph shows 3 hours
@@ -177,6 +195,36 @@ Scenario: no-entry sign ends with the current value
   Given the no-entry sign is shown
   When the last reading becomes older than 15 minutes
   Then the screen says there is no recent data, without the no-entry sign
+
+Scenario: high for a long time
+  Given `high_reminder_minutes` is `120`
+  And every reading of the last 2 hours is above `high`, with a flat trend
+  When the screen updates
+  Then it shows `High for 2 h`
+
+Scenario: already heading back
+  Given the reminder `High for 2 h` is shown
+  When a new reading above `high` has the trend `FortyFiveDown`
+  Then no reminder is shown
+  And when the next reading is above `high` with a flat trend, `High for 2 h 10 min` is shown
+
+Scenario: gap in the readings
+  Given readings above `high` for 3 hours except for 20 minutes without readings an hour ago
+  When the screen updates
+  Then no 2-hour reminder is shown
+
+Scenario: snooze by tap
+  Given `Low for 30 min` is shown, `low_reminder_minutes` is `30` and the brightness is low
+  When the person taps the screen
+  Then the reminder is hidden and the brightness is still low
+  And the next tap steps the brightness
+  And after 30 minutes the reminder is shown again if the readings are still below `low`
+
+Scenario: reminder while the display is off
+  Given the idle timeout turned the display off at medium brightness
+  When a reminder appears
+  Then the display is on at medium
+  And a display turned off by tapping would have stayed off
 
 Scenario: graph with a missing reading
   Given readings every 5 minutes over the last hour except one 20 minutes ago

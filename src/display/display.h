@@ -83,6 +83,42 @@ class IdleTimer {
   size_t restore_ = 0;
 };
 
+// `35 min`, `2 h`, `2 h 5 min`.
+std::string formatDuration(int64_t durationMs);
+
+// Reminds of a value that stays above `high` or below `low`. The time out of range comes from the readings themselves,
+// so it is known right after a restart and does not include time without readings.
+class Reminder {
+ public:
+  void begin(const Settings &settings);
+
+  // Call with every screen update. The reminder to show, for example `High for 2 h`, or empty.
+  std::string update(bool clockSet, int64_t nowMs, const GlucoseHistory &history);
+
+  // Hides the reminder last returned by update() for the length of its limit.
+  void snooze(int64_t nowMs);
+
+  // Whether update() last returned a reminder that is not snoozed since.
+  bool isShown() const { return shown_; }
+
+ private:
+  enum class Side { None, High, Low };
+
+  Side sideOf(const GlucoseReading &reading) const;
+  int64_t limitMs(Side side) const { return side == Side::High ? highLimitMs_ : lowLimitMs_; }
+
+  GlucoseUnit unit_ = GlucoseUnit::MgDl;
+  Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
+  int64_t highLimitMs_ = 0;  // 0 never reminds
+  int64_t lowLimitMs_ = 0;
+  bool shown_ = false;
+  Side side_ = Side::None;  // the run of out-of-range readings seen by the last update
+  int64_t startMs_ = 0;     // its first reading, which may have left the history since
+  int64_t lastMs_ = 0;      // its newest reading
+  int64_t highSnoozedUntilMs_ = 0;
+  int64_t lowSnoozedUntilMs_ = 0;
+};
+
 // The next step of the cycle high, medium, low, off; after off it starts again at high.
 size_t nextBrightness(size_t index);
 
@@ -129,6 +165,9 @@ struct TouchOutcome {
 // While the display is off, any touch turns it on at high and changes nothing else. Otherwise a tap steps the
 // brightness, a swipe left steps to the next longer window and a swipe right to the next shorter one.
 TouchOutcome applyTouch(Touch touch, size_t brightness, size_t window);
+
+// True when a touch snoozes the shown reminder, and then changes nothing else: a tap while the display is on.
+bool snoozesReminder(Touch touch, size_t brightness, bool reminderShown);
 
 // The vertical range of the graph, in the unit as drawn: whole mg/dL or tenths of mmol/L.
 struct GraphScale {
@@ -221,14 +260,14 @@ struct StatusLine {
 class Arduino_Canvas;
 class Arduino_CO5300;
 
-// Draws the glucose screen and status screens. A tap steps the brightness and a swipe switches the graph window. The
-// display turns off after daytime hours without a touch.
+// Draws the glucose screen and status screens. A tap snoozes a shown reminder or steps the brightness, and a swipe
+// switches the graph window. The display turns off after daytime hours without a touch.
 class GlucoseScreen {
  public:
   // Starts the panel, the PSRAM frame buffer and touch. Wire must already run on the touch I2C pins.
   bool begin();
 
-  // Unit, thresholds, time zone, night hours, the idle timeout and the starting brightness.
+  // Unit, thresholds, time zone, night hours, the idle timeout, the reminder limits and the starting brightness.
   void applySettings(const Settings &settings);
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
@@ -278,6 +317,7 @@ class GlucoseScreen {
   uint16_t nightEnd_ = 7 * 60;
   display::DayPart dayPart_ = display::DayPart::Unknown;  // as of the last glucose screen
   display::IdleTimer idle_;
+  display::Reminder reminder_;
   TimeZone zone_;
   Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
   std::string shownKey_;
