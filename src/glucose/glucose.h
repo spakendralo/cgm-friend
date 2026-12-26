@@ -28,6 +28,8 @@ struct GlucoseReading {
   uint16_t mgdl = 0;
   GlucoseTrend trend = GlucoseTrend::None;
   int64_t timestampMs = 0;  // when the sensor took the reading, Unix epoch milliseconds, UTC
+  bool hasUtcOffset = false;     // whether Dexcom reported the UTC offset of the place it was taken
+  int16_t utcOffsetMinutes = 0;  // that offset, east of UTC positive: `+0100` is 60
 
   // The value in tenths of mmol/L: `mgdl / 18.0`, rounded to one decimal place. `68` means 6,8 mmol/L.
   int16_t mmolTenths() const;

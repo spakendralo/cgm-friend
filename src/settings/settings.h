@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../glucose/glucose.h"
+#include "../timezone/timezone.h"
 
 struct SettingsResult;
 
@@ -35,6 +36,9 @@ struct Settings {
   GlucoseUnit unit = GlucoseUnit::MgDl;
   Thresholds thresholds = defaultThresholds(GlucoseUnit::MgDl);
   Brightness brightness = Brightness::Low;
+  // Set by the optional `timezone` key. Without it, local time comes from the Dexcom readings.
+  bool hasTimeZone = false;
+  TimeZone timeZone;
 
   static Thresholds defaultThresholds(GlucoseUnit unit);
 

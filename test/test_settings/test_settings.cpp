@@ -50,8 +50,12 @@ void test_spec_example_file() {
       "urgent_low=3,0\n"
       "low=3,9\n"
       "high=10,0\n"
-      "very_high=13,9\n");
+      "very_high=13,9\n"
+      "# optional: overrides the time zone taken from the Dexcom readings\n"
+      "timezone=CET-1CEST,M3.5.0,M10.5.0/3\n");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
+  TEST_ASSERT_TRUE(r.settings.hasTimeZone);
+  TEST_ASSERT_EQUAL(3600, r.settings.timeZone.standardOffsetSec);
   TEST_ASSERT_EQUAL(1, static_cast<int>(r.settings.wifiNetworks.size()));
   TEST_ASSERT_EQUAL_STRING("HomeNet", r.settings.wifiNetworks[0].ssid.c_str());
   TEST_ASSERT_EQUAL_STRING("jane_doe", r.settings.dexcomUsername.c_str());
@@ -73,6 +77,22 @@ void test_defaults() {
   TEST_ASSERT_EQUAL(70, r.settings.thresholds.low);
   TEST_ASSERT_EQUAL(180, r.settings.thresholds.high);
   TEST_ASSERT_EQUAL(250, r.settings.thresholds.veryHigh);
+  TEST_ASSERT_FALSE(r.settings.hasTimeZone);
+}
+
+void test_timezone_key() {
+  const SettingsResult ok = Settings::parse(REQUIRED + "timezone = <+03>-3\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(ok.status));
+  TEST_ASSERT_TRUE(ok.settings.hasTimeZone);
+  TEST_ASSERT_EQUAL(10800, ok.settings.timeZone.standardOffsetSec);
+
+  for (const char *bad : {"Europe/Vienna", "CET-1CEST", ""}) {
+    const SettingsResult r = Settings::parse(REQUIRED + "timezone=" + bad + "\n");
+    TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(SettingsStatus::Invalid), static_cast<int>(r.status), bad);
+    TEST_ASSERT_TRUE_MESSAGE(hasProblem(r, "timezone", "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3"),
+                             bad);
+    TEST_ASSERT_FALSE(r.settings.hasTimeZone);
+  }
 }
 
 void test_mmol_defaults() {
@@ -296,6 +316,7 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_spec_example_file);
   RUN_TEST(test_defaults);
+  RUN_TEST(test_timezone_key);
   RUN_TEST(test_mmol_defaults);
   RUN_TEST(test_unit_after_thresholds);
   RUN_TEST(test_value_is_trimmed_and_keeps_hash_and_equals);

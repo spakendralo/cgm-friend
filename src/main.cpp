@@ -162,6 +162,29 @@ void logWifiChanges() {
   }
 }
 
+// Logs the UTC offset of the newest reading whenever it changes, to check it against the wearer's local time.
+void logReadingOffsetChanges() {
+  static bool logged = false;
+  static bool lastHas = false;
+  static int16_t lastOffset = 0;
+  const GlucoseHistory &history = dexcomClient.latest().history;
+  if (history.empty()) {
+    return;
+  }
+  const GlucoseReading &newest = history.newest();
+  if (logged && newest.hasUtcOffset == lastHas && newest.utcOffsetMinutes == lastOffset) {
+    return;
+  }
+  logged = true;
+  lastHas = newest.hasUtcOffset;
+  lastOffset = newest.utcOffsetMinutes;
+  if (newest.hasUtcOffset) {
+    Serial.printf("Dexcom: newest reading has UTC offset %+d min\n", newest.utcOffsetMinutes);
+  } else {
+    Serial.println("Dexcom: newest reading has no UTC offset");
+  }
+}
+
 const char *resetReasonText(esp_reset_reason_t reason) {
   switch (reason) {
     case ESP_RST_POWERON: return "power on";
@@ -270,6 +293,7 @@ void loop() {
     if (changed || now - lastScreenMs >= SCREEN_INTERVAL_MS) {
       lastScreenMs = now;
       logWifiChanges();
+      logReadingOffsetChanges();
       screen.showReading(screenState());
     }
   }

@@ -31,6 +31,13 @@ std::string formatAge(int64_t ageMs);
 
 bool isStale(int64_t ageMs);
 
+// `07:05`: the local time at `nowMs` (Unix epoch milliseconds) for an offset east of UTC, in 24-hour format.
+std::string formatClock(int64_t nowMs, int16_t offsetMinutes);
+
+// What the clock shows: `--:--` until the device's clock is set and while no local offset is known. The time zone
+// from the settings, when given, wins over the offset of the newest reading in `history` that has one.
+std::string clockText(bool clockSet, int64_t nowMs, const TimeZone *zone, const GlucoseHistory &history);
+
 size_t brightnessStart(Settings::Brightness brightness);
 
 // The next step of the cycle high, medium, low, off; after off it starts again at high.
@@ -178,6 +185,8 @@ class GlucoseScreen {
   uint32_t lastTouchPollMs_ = 0;
   size_t brightnessIndex_ = 2;  // low
   GlucoseUnit unit_ = GlucoseUnit::MgDl;
+  bool hasZone_ = false;  // a `timezone` from the settings
+  TimeZone zone_;
   Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
   std::string shownKey_;
   uint32_t minute_ = 0;  // minutes of uptime, counted so that a `millis()` wrap does not disturb it

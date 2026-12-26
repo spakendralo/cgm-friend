@@ -57,8 +57,11 @@ IdResult parseId(const std::string &body, std::string &id);
 
 bool parseTrend(const char *text, GlucoseTrend &trend);
 
-// Parses `Date(1691455258000-0400)` into epoch milliseconds. The offset is ignored: the milliseconds are UTC.
+// Parses `Date(1691455258000-0400)` into epoch milliseconds. The milliseconds are UTC; the offset does not change them.
 bool parseDate(const char *text, int64_t &epochMs);
+
+// The same, also returning the UTC offset in minutes when the text has one: `-0400` is -240.
+bool parseDate(const char *text, int64_t &epochMs, bool &hasOffset, int16_t &offsetMinutes);
 
 // Readings asked for with each fetch: enough for the 6-hour graph, whatever window it shows.
 constexpr unsigned READ_COUNT = GlucoseHistory::CAPACITY;

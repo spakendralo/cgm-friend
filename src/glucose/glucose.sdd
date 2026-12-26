@@ -14,6 +14,8 @@ Owns:
 
 Must:
   @GlucoseReading holds the value in mg/dL, the trend and the reading's own timestamp from Dexcom in UTC.
+  @GlucoseReading also holds the UTC offset of the place where it was taken, in minutes, when Dexcom reported one,
+    and whether it did.
   @GlucoseTrend covers the Dexcom trend values: `None`, `DoubleUp`, `SingleUp`, `FortyFiveUp`, `Flat`,
     `FortyFiveDown`, `SingleDown`, `DoubleDown`, `NotComputable` and `RateOutOfRange`.
   Conversion to mmol/L uses `mg/dL / 18.0` and is rounded to one decimal place.
