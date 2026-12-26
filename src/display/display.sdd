@@ -43,6 +43,12 @@ Must:
     and each step changes one axis by 1 px.
   At every drift offset, all drawn content stays inside the panel.
   The swap, the drift and the idle count continue correctly when `millis()` wraps around.
+  Every screen, including status screens, is drawn in the rotation last given to @GlucoseScreen.setRotation: as
+    laid out at 0°, or turned by 180°. Top and left in this spec are as the viewer sees the picture.
+  A new rotation redraws the shown screen at once. The reading, the graph window, the brightness, the half swap, the
+    drift and the idle count are unchanged by it, and it does not count as a touch.
+  At 180°, touch coordinates are turned with the picture before a touch is judged, so a swipe to the viewer's left
+    is a swipe to the left in either rotation.
   The graph shows the readings of the chosen time window, the last 1, 3 or 6 hours, from @GlucoseHistory as white
     dots, placed by their own timestamps on a time axis that ends at the current time. Dots are not joined, so missing
     readings leave a visible gap.
@@ -89,8 +95,8 @@ Must:
   After startup the brightness is the level from @Settings.
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, the brightness
     cycle, telling a swipe from a tap, the window steps, the graph's vertical scale and dot positions in each window,
-    the drift path, the half swap, night hours and the idle timeout build and run on the host, without display or
-    touch code.
+    the drift path, the half swap, night hours, the idle timeout and turning touch coordinates build and run on the
+    host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -108,6 +114,7 @@ Depends on:
 Exposes:
   @GlucoseScreen.showReading
   @GlucoseScreen.showStatus
+  @GlucoseScreen.setRotation
 
 Tasks:
   [x] #1 Lay out the main glucose screen.
@@ -120,12 +127,24 @@ Tasks:
   [x] #8 Check on the board that swipes and taps are told apart reliably.
   [x] #9 Show the clock on the glucose screen.
   [x] #10 Turn the display off after `idle_off_hours` of daytime without a touch, and back on at night.
+  [x] #11 Draw every screen at 0° or 180°, and turn touch coordinates with the picture.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, the brightness
     cycle, telling a swipe from a tap, the window steps, the graph's vertical scale and dot positions in each window,
-    the drift path, the half swap, night hours and the idle timeout are covered by native tests that pass with
-    `pio test -e native`.
+    the drift path, the half swap, night hours, the idle timeout and turning touch coordinates are covered by native
+    tests that pass with `pio test -e native`.
+
+Scenario: swipe while upside down
+  Given the rotation is 180° and the graph shows 3 hours
+  When the person swipes to the left, as they see the picture
+  Then the graph shows 6 hours
+
+Scenario: rotation keeps the screen state
+  Given the display is at medium brightness, the graph shows 1 hour and the value half is on top
+  When the rotation changes to 180°
+  Then the screen is redrawn upside down at once
+  And the brightness is medium, the graph shows 1 hour and the value half is on top as the viewer sees it
 
 Scenario: stale reading
   Given the last reading is 16 minutes old

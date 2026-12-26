@@ -24,6 +24,7 @@ constexpr const char *KEY_TIMEZONE = "timezone";
 constexpr const char *KEY_NIGHT_START = "night_start";
 constexpr const char *KEY_NIGHT_END = "night_end";
 constexpr const char *KEY_IDLE_OFF_HOURS = "idle_off_hours";
+constexpr const char *KEY_ROTATION = "rotation";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -32,6 +33,7 @@ constexpr const char *KNOWN_KEYS[] = {
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
     KEY_BRIGHTNESS, KEY_TIMEZONE, KEY_NIGHT_START, KEY_NIGHT_END, KEY_IDLE_OFF_HOURS,
+    KEY_ROTATION,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -346,6 +348,19 @@ SettingsResult Settings::parse(const std::string &text) {
 
   if (has(KEY_IDLE_OFF_HOURS) && !parseIdleHours(value(KEY_IDLE_OFF_HOURS), s.idleOffHours)) {
     problem(KEY_IDLE_OFF_HOURS, "must be a whole number of hours from 0 to 99");
+  }
+
+  if (has(KEY_ROTATION)) {
+    const std::string &v = value(KEY_ROTATION);
+    if (v == "auto") {
+      s.rotation = Rotation::Auto;
+    } else if (v == "0") {
+      s.rotation = Rotation::Upright;
+    } else if (v == "180") {
+      s.rotation = Rotation::UpsideDown;
+    } else {
+      problem(KEY_ROTATION, "must be auto, 0 or 180");
+    }
   }
 
   bool unitKnown = true;

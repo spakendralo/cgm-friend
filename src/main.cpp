@@ -9,6 +9,7 @@
 
 #include "dexcom/dexcom.h"
 #include "display/display.h"
+#include "orientation/orientation.h"
 #include "settings/settings.h"
 #include "wifi/wifi.h"
 
@@ -31,6 +32,7 @@ constexpr size_t MAX_PROBLEMS_SHOWN = 8;
 const char *const NOTICE = "Not a medical device. Do not use it for treatment decisions.";
 
 GlucoseScreen screen;
+Orientation orientation;
 WifiConnection wifi;
 DexcomShareClient dexcomClient;
 bool settingsOk = false;
@@ -264,6 +266,9 @@ void setup() {
   }
 
   settingsOk = result.status == SettingsStatus::Ok;
+  // Without valid settings the screen still follows the sensor, so the instructions can be read either way up.
+  orientation.begin(settingsOk ? result.settings : Settings());
+  screen.setRotation(orientation.upsideDown());
   if (settingsOk) {
     screen.applySettings(result.settings);
     screen.showReading(screenState());
@@ -279,6 +284,9 @@ void loop() {
   static uint32_t lastScreenMs = 0;
   handleSerialCommands();
   checkDexcomResponsive();
+  if (orientation.poll()) {
+    screen.setRotation(orientation.upsideDown());
+  }
   screen.poll();
   if (settingsOk) {
     wifi.poll();

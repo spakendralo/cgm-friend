@@ -99,6 +99,19 @@ std::string graphWindowLabel(size_t window);
 // Radius of a reading's dot: smaller in longer windows, where the dots are closer together.
 int16_t graphDotRadius(size_t window);
 
+// The panel in pixels, as the picture is laid out at rotation 0.
+constexpr int16_t PANEL_WIDTH = 368;
+constexpr int16_t PANEL_HEIGHT = 448;
+
+struct Point {
+  int16_t x = 0;
+  int16_t y = 0;
+};
+
+// A touch point as the driver reports it, in the coordinates of the picture as the viewer sees it: turned by 180°
+// together with an upside-down picture.
+Point turnTouch(int16_t x, int16_t y, bool upsideDown);
+
 // A touch, judged when the finger lifts.
 enum class Touch { Tap, SwipeLeft, SwipeRight };
 
@@ -200,10 +213,14 @@ class GlucoseScreen {
   // Call from the main loop: drifts the picture, runs the idle timeout and handles taps and swipes.
   void poll();
 
+  // Shows every screen upright or turned by 180°. The screen on the panel turns at once; nothing else changes.
+  void setRotation(bool upsideDown);
+
  private:
   void present(const std::string &key);
   void updateClock();
   void shiftFrame(int dx, int dy);
+  void turnFrame();
   std::vector<std::string> limitedLines(const std::string &text, const uint8_t *font, size_t maxLines);
   int16_t drawWrapped(const std::string &text, const uint8_t *font, int16_t lineHeight, int16_t y, uint16_t color);
   void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
@@ -239,7 +256,8 @@ class GlucoseScreen {
   std::string shownKey_;
   uint32_t minute_ = 0;  // minutes of uptime, counted so that a `millis()` wrap does not disturb it
   uint32_t minuteStartMs_ = 0;
-  display::Offset shownOffset_;  // the drift of the frame on the panel
+  display::Offset shownOffset_;  // the drift of the frame, as the viewer sees the picture
+  bool upsideDown_ = false;
 };
 
 #endif

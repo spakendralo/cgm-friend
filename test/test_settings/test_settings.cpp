@@ -73,6 +73,7 @@ void test_defaults() {
   TEST_ASSERT_TRUE(r.settings.unit == GlucoseUnit::MgDl);
   TEST_ASSERT_TRUE(r.settings.dexcomRegion == Settings::Region::OUS);
   TEST_ASSERT_TRUE(r.settings.brightness == Settings::Brightness::Low);
+  TEST_ASSERT_TRUE(r.settings.rotation == Settings::Rotation::Auto);
   TEST_ASSERT_EQUAL(54, r.settings.thresholds.urgentLow);
   TEST_ASSERT_EQUAL(70, r.settings.thresholds.low);
   TEST_ASSERT_EQUAL(180, r.settings.thresholds.high);
@@ -224,6 +225,17 @@ void test_brightness_levels() {
                    Settings::Brightness::Medium);
 }
 
+void test_rotation() {
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "rotation=auto\n").settings.rotation == Settings::Rotation::Auto);
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "rotation=0\n").settings.rotation == Settings::Rotation::Upright);
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "rotation=180\n").settings.rotation ==
+                   Settings::Rotation::UpsideDown);
+  for (const char *bad : {"90", "270", "Auto", "", "180deg"}) {
+    const SettingsResult r = Settings::parse(REQUIRED + "rotation=" + bad + "\n");
+    TEST_ASSERT_TRUE_MESSAGE(hasProblem(r, "rotation", "must be auto, 0 or 180"), bad);
+  }
+}
+
 void test_mgdl_threshold_rules() {
   TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "low=70.5\n"), "low"));
   TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "urgent_low=39\n"), "urgent_low"));
@@ -365,6 +377,7 @@ int main() {
   RUN_TEST(test_passwords_never_in_problems);
   RUN_TEST(test_invalid_enums);
   RUN_TEST(test_brightness_levels);
+  RUN_TEST(test_rotation);
   RUN_TEST(test_mgdl_threshold_rules);
   RUN_TEST(test_mmol_threshold_rules);
   RUN_TEST(test_threshold_in_wrong_unit);

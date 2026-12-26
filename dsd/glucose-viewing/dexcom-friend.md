@@ -131,6 +131,18 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-15`
 
+- **FR-14 - MUST:** The picture turns with the device between upright and upside down, like a phone's auto-rotate, so
+  the reading and the graph are upright either way. The board's motion sensor decides, and a new position must be
+  held for 1.5 s before the picture turns, so carrying or bumping the device does not flip it. Lying flat or on a long
+  edge keeps the last rotation. Touch turns with the picture. Turning the device does not count as a touch
+  (`FR-13`). The optional `rotation` setting fixes the picture at `0` or `180` instead of `auto`. Without a working
+  sensor the picture stays upright.
+    - **Source:** ISSUE-17; owner decisions, 2026-12-26 (0° and 180° only, a `rotation` setting with `auto` as the
+      default, 1.5 s hold, turning does not wake the display)
+    - **Realized by:** SpecDD /src/orientation/orientation.sdd, SpecDD /src/display/display.sdd,
+      SpecDD /src/settings/settings.sdd
+    - **Verified by:** `AC-16`
+
 ## Quality Requirements
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
@@ -157,6 +169,7 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **settings:** reads the configuration file from the microSD card and reports problems with it.
 - **display:** draws readings and status messages and handles touch. It never fetches data itself.
 - **timezone:** turns a POSIX TZ string into the UTC offset at a given time. It depends on no other part.
+- **orientation:** reads the motion sensor and chooses the screen rotation; main passes it to the display.
 
 Readings are stored internally in mg/dL with a UTC timestamp. Conversion to mmol/L happens for display. Judging a
 reading's age needs the correct time, so the device needs a trusted clock before it shows a value as current. It gets the time
@@ -298,6 +311,21 @@ over NTP (`DEC-7`).
       reading, without a `timezone` setting, the display never turns off by itself.
     - **Source:** ISSUE-15; owner decisions, 2026-12-26
 
+- **DEC-14 - Turn the picture only between 0° and 180°, decided from gravity with a hold time**
+    - **Context:** `FR-14`. The panel is 368 × 448 and the layout of the halves (`DEC-9`) is built for portrait.
+    - **Decision:** Only upright and upside down are supported. The picture is drawn as before and turned by 180° in
+      the frame buffer before it is sent, and touch coordinates are mirrored on both axes. A position counts when
+      gravity along the picture's vertical axis is at least 0.5 g, about 30° from flat, and larger than along the
+      horizontal axis; the gap between +0.5 g and -0.5 g keeps the two rotations apart. A new rotation is taken once
+      it has been seen for 1.5 s without a break; the first position after startup is taken at once. The sensor and
+      this choice are their own part, `orientation`.
+    - **Alternatives:** Also 90° and 270°, which needs a second, landscape layout, since two halves of 184 px do not
+      fit the value stack; the panel's own rotation command, which is untested on the CO5300 over QSPI; a shorter or
+      longer hold.
+    - **Consequences:** The half swap and the drift go on unchanged, so burn-in protection is not affected. On a long
+      edge the picture stays as it was, sideways.
+    - **Source:** ISSUE-17; owner decisions, 2026-12-26
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -308,6 +336,7 @@ over NTP (`DEC-7`).
 - `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card.
 - `SpecDD /src/timezone/timezone.sdd`: POSIX TZ strings and the UTC offset they give.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
+- `SpecDD /src/orientation/orientation.sdd`: motion sensor and the choice of screen rotation.
 
 ## Acceptance Criteria
 
@@ -337,6 +366,11 @@ over NTP (`DEC-7`).
 - **AC-15:** With `idle_off_hours=1` and night hours that do not cover the test, the display turns off about an hour
   after the last touch, and the next tap brings back the earlier brightness. When `night_start` is then reached, a
   display turned off by the timeout turns back on, and one turned off by tapping stays off.
+
+- **AC-16:** With `rotation=auto`, turning the device upside down and holding it there turns the picture after
+  about 1.5 s, and a swipe to the left as seen by the viewer still selects the longer window. Tipping it over for
+  under a second, or laying it flat, leaves the picture as it was. With `rotation=180` the picture is upside down
+  whatever the position.
 
 ## Risks
 
