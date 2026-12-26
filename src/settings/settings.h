@@ -39,6 +39,12 @@ struct Settings {
   // Set by the optional `timezone` key. Without it, local time comes from the Dexcom readings.
   bool hasTimeZone = false;
   TimeZone timeZone;
+  // Night, in minutes after local midnight: from `nightStartMinute` up to `nightEndMinute`, crossing midnight when the
+  // start is later. The two always differ.
+  uint16_t nightStartMinute = 22 * 60;
+  uint16_t nightEndMinute = 7 * 60;
+  // Daytime hours without a touch before the display turns off; 0 never turns it off.
+  uint8_t idleOffHours = 6;
 
   static Thresholds defaultThresholds(GlucoseUnit unit);
 

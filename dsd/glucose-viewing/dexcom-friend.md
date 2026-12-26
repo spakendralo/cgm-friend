@@ -69,9 +69,10 @@ below describes the target state.
     - **Realized by:** SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-6`
 - **FR-7 - MUST:** Each tap on the screen steps to the next brightness level in a fixed cycle that ends with the
-  display off: high (255), medium (128), low (32), off. A tap while the display is off starts the cycle again at high.
-  After power-up the display starts at low, unless the settings file names another level.
-    - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level)
+  display off: high (255), medium (128), low (32), off. A tap while the display is off starts the cycle again at high,
+  unless the idle timeout turned it off (`FR-13`). After power-up the display starts at low, unless the settings file
+  names another level.
+    - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level); ISSUE-15
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-7`
 
@@ -117,6 +118,18 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/timezone/timezone.sdd, SpecDD /src/settings/settings.sdd,
       SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/glucose/glucose.sdd
     - **Verified by:** `AC-14`
+
+- **FR-13 - MUST:** During the day, when the display is on and nobody has touched it for a configurable number of
+  hours, 6 by default, the display turns off. Only daytime counts toward the timeout: night, a configurable span of
+  local time from 22:00 to 07:00 by default, and any time while the local time is unknown (`FR-12`) pause it. A
+  display turned off this way turns back on at its earlier brightness when it is touched or when night begins; that
+  touch does not also step the brightness or switch the graph window. A timeout of 0 hours disables this. The device
+  keeps fetching readings while the display is off.
+    - **Source:** ISSUE-15 (save the panel while nobody is looking, less burn-in; stay on at night as a bedside
+      display); owner decisions, 2026-12-26 (night hours and timeout as settings with these defaults, turn back on at
+      night start, no switch-off while the local time is unknown)
+    - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
+    - **Verified by:** `AC-15`
 
 ## Quality Requirements
 
@@ -271,6 +284,20 @@ over NTP (`DEC-7`).
       European winter time, 2026-12-26). That it follows the change to summer time has not been seen yet.
     - **Source:** owner decision, 2026-12-26 (ISSUE-16); owner check on the board, 2026-12-26
 
+- **DEC-13 - Count only daytime toward the idle timeout, and turn the display back on at night**
+    - **Context:** `FR-13` turns the display off when nobody is looking, but the device is also a bedside display that
+      must be on at night.
+    - **Decision:** The device adds up the daytime that passes after the last touch, measured with wrap-safe
+      `millis()` differences. Night and unknown local time do not add to it. When it reaches the timeout, the display
+      turns off and remembers its level. Night start or a touch brings that level back, and the count starts again.
+      A display turned off by tapping is not touched by any of this.
+    - **Alternatives:** Plain time since the last touch, which would turn the display off in the early morning after
+      an untouched night; staying off at night until touched, which leaves the bedside display dark when the owner
+      comes back in the evening; fixed night hours, which suit only one sleep pattern.
+    - **Consequences:** After an untouched night, the display turns off around the middle of the day. Before the first
+      reading, without a `timezone` setting, the display never turns off by itself.
+    - **Source:** ISSUE-15; owner decisions, 2026-12-26
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -307,6 +334,9 @@ over NTP (`DEC-7`).
 - **AC-14:** Without a `timezone` setting, the clock shows the same time as the wearer's phone once the first reading
   has arrived, and `--:--` before that. It moves on every minute while no new reading arrives. With `timezone` set to
   another zone, the clock shows that zone's time instead.
+- **AC-15:** With `idle_off_hours=1` and night hours that do not cover the test, the display turns off about an hour
+  after the last touch, and the next tap brings back the earlier brightness. When `night_start` is then reached, a
+  display turned off by the timeout turns back on, and one turned off by tapping stays off.
 
 ## Risks
 

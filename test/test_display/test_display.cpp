@@ -396,6 +396,165 @@ void test_clock_keeps_moving_without_new_readings() {
   TEST_ASSERT_EQUAL_STRING("07:06", display::clockText(true, DEC_26_0605_UTC_MS + 60000, nullptr, h).c_str());
 }
 
+namespace {
+
+constexpr uint16_t NIGHT_START = 22 * 60;
+constexpr uint16_t NIGHT_END = 7 * 60;
+constexpr size_t MEDIUM = 1;
+constexpr uint32_t MINUTE_MS = 60000;
+const int64_t DEC_26_MIDNIGHT_UTC_MS = DEC_26_0605_UTC_MS - (6 * 60 + 5) * 60000LL;
+
+// Day or night at a local time `minutes` after midnight on Dec 26, with the clock set and the time zone UTC.
+display::DayPart partAt(int64_t minutes) {
+  TimeZone utc;
+  TimeZone::parse("UTC0", utc);
+  return display::dayPart(true, DEC_26_MIDNIGHT_UTC_MS + minutes * MINUTE_MS, &utc, GlucoseHistory(), NIGHT_START,
+                          NIGHT_END);
+}
+
+// Runs the timer one minute at a time from local minute `from` up to and including `to`, as the screen would with
+// its brightness. `millis()` starts at `startMillis`. Returns the minute the display turned off, or -1.
+int64_t runMinutes(display::IdleTimer &idle, size_t &brightness, int64_t from, int64_t to, uint32_t startMillis) {
+  int64_t offAt = -1;
+  for (int64_t m = from + 1; m <= to; ++m) {
+    const uint32_t now = startMillis + static_cast<uint32_t>((m - from) * MINUTE_MS);
+    brightness = idle.update(now, partAt(m), brightness);
+    if (offAt < 0 && brightness == display::BRIGHTNESS_OFF) {
+      offAt = m;
+    }
+  }
+  return offAt;
+}
+
+}  // namespace
+
+void test_night_hours() {
+  TEST_ASSERT_TRUE(display::isNight(22 * 60, NIGHT_START, NIGHT_END));
+  TEST_ASSERT_TRUE(display::isNight(0, NIGHT_START, NIGHT_END));
+  TEST_ASSERT_TRUE(display::isNight(7 * 60 - 1, NIGHT_START, NIGHT_END));
+  TEST_ASSERT_FALSE(display::isNight(7 * 60, NIGHT_START, NIGHT_END));
+  TEST_ASSERT_FALSE(display::isNight(22 * 60 - 1, NIGHT_START, NIGHT_END));
+  // Night that does not cross midnight, for someone who sleeps in the day.
+  TEST_ASSERT_TRUE(display::isNight(9 * 60, 8 * 60, 15 * 60));
+  TEST_ASSERT_FALSE(display::isNight(15 * 60, 8 * 60, 15 * 60));
+  TEST_ASSERT_FALSE(display::isNight(7 * 60, 8 * 60, 15 * 60));
+}
+
+void test_day_part_uses_the_clocks_local_time() {
+  // 06:05 UTC is 07:05 with the reading's +0100 offset: day, though it is still night in UTC.
+  const GlucoseHistory h = historyWithOffsets({60});
+  TEST_ASSERT_EQUAL(static_cast<int>(display::DayPart::Day),
+                    static_cast<int>(display::dayPart(true, DEC_26_0605_UTC_MS, nullptr, h, NIGHT_START, NIGHT_END)));
+  TEST_ASSERT_EQUAL(static_cast<int>(display::DayPart::Night),
+                    static_cast<int>(display::dayPart(true, DEC_26_0605_UTC_MS, nullptr, historyWithOffsets({0}),
+                                                      NIGHT_START, NIGHT_END)));
+  // Unknown until the clock is set and while no local offset is known.
+  TEST_ASSERT_EQUAL(static_cast<int>(display::DayPart::Unknown),
+                    static_cast<int>(display::dayPart(false, 0, nullptr, h, NIGHT_START, NIGHT_END)));
+  TEST_ASSERT_EQUAL(static_cast<int>(display::DayPart::Unknown),
+                    static_cast<int>(display::dayPart(true, DEC_26_0605_UTC_MS, nullptr, GlucoseHistory(),
+                                                      NIGHT_START, NIGHT_END)));
+}
+
+// Scenario: display turns off after daytime without a touch
+void test_display_turns_off_after_daytime_without_a_touch() {
+  display::IdleTimer idle;
+  idle.begin(6, 1000);
+  size_t brightness = MEDIUM;
+  TEST_ASSERT_EQUAL(15 * 60, runMinutes(idle, brightness, 9 * 60, 16 * 60, 1000));
+  TEST_ASSERT_TRUE(idle.isOff());
+}
+
+// Scenario: night pauses the idle count
+void test_night_pauses_the_idle_count() {
+  display::IdleTimer idle;
+  idle.begin(6, 0);
+  size_t brightness = MEDIUM;
+  TEST_ASSERT_EQUAL(-1, runMinutes(idle, brightness, 20 * 60, 24 * 60 + 10 * 60 + 59, 0));
+  TEST_ASSERT_EQUAL(MEDIUM, brightness);
+  idle.begin(6, 0);
+  TEST_ASSERT_EQUAL(24 * 60 + 11 * 60, runMinutes(idle, brightness, 20 * 60, 24 * 60 + 12 * 60, 0));
+}
+
+// Scenario: night turns the display back on
+void test_night_turns_the_display_back_on() {
+  display::IdleTimer idle;
+  idle.begin(1, 0);
+  size_t brightness = MEDIUM;
+  TEST_ASSERT_EQUAL(21 * 60, runMinutes(idle, brightness, 20 * 60, 21 * 60 + 59, 0));
+  TEST_ASSERT_EQUAL(display::BRIGHTNESS_OFF, brightness);
+  brightness = idle.update(22 * 60 * MINUTE_MS, partAt(22 * 60), brightness);
+  TEST_ASSERT_EQUAL(MEDIUM, brightness);
+  TEST_ASSERT_FALSE(idle.isOff());
+  // The count started again from zero: the next morning it takes another full hour of daytime. The minute that ends
+  // at 07:00 is the first one counted.
+  TEST_ASSERT_EQUAL(24 * 60 + 7 * 60 + 59, runMinutes(idle, brightness, 22 * 60, 24 * 60 + 9 * 60, 22 * 60 * MINUTE_MS));
+}
+
+// Scenario: touch after the idle timeout
+void test_touch_after_the_idle_timeout_restores_the_level() {
+  display::IdleTimer idle;
+  idle.begin(1, 0);
+  size_t brightness = MEDIUM;
+  runMinutes(idle, brightness, 9 * 60, 10 * 60, 0);
+  TEST_ASSERT_EQUAL(display::BRIGHTNESS_OFF, brightness);
+  size_t restored = 99;
+  TEST_ASSERT_TRUE(idle.touched(60 * MINUTE_MS, restored));
+  TEST_ASSERT_EQUAL(MEDIUM, restored);
+  TEST_ASSERT_FALSE(idle.isOff());
+  // The next touch is an ordinary one.
+  TEST_ASSERT_FALSE(idle.touched(61 * MINUTE_MS, restored));
+}
+
+void test_a_touch_starts_the_count_again() {
+  display::IdleTimer idle;
+  idle.begin(1, 0);
+  size_t brightness = MEDIUM;
+  runMinutes(idle, brightness, 9 * 60, 9 * 60 + 50, 0);
+  size_t restored;
+  TEST_ASSERT_FALSE(idle.touched(50 * MINUTE_MS, restored));
+  TEST_ASSERT_EQUAL(10 * 60 + 50, runMinutes(idle, brightness, 9 * 60 + 50, 11 * 60, 50 * MINUTE_MS));
+}
+
+// Scenario: display turned off by tap stays off at night
+void test_display_turned_off_by_tap_is_left_alone() {
+  display::IdleTimer idle;
+  idle.begin(1, 0);
+  size_t brightness = display::BRIGHTNESS_OFF;
+  runMinutes(idle, brightness, 20 * 60, 23 * 60, 0);
+  TEST_ASSERT_EQUAL(display::BRIGHTNESS_OFF, brightness);
+  TEST_ASSERT_FALSE(idle.isOff());
+  size_t restored;
+  TEST_ASSERT_FALSE(idle.touched(180 * MINUTE_MS, restored));
+  TEST_ASSERT_EQUAL(0u, display::applyTouch(display::Touch::Tap, brightness, display::GRAPH_WINDOW_START).brightness);
+}
+
+// Scenario: no idle timeout while the local time is unknown
+void test_no_idle_timeout_while_the_local_time_is_unknown() {
+  display::IdleTimer idle;
+  idle.begin(6, 0);
+  size_t brightness = MEDIUM;
+  for (uint32_t m = 1; m <= 7 * 60; ++m) {
+    brightness = idle.update(m * MINUTE_MS, display::DayPart::Unknown, brightness);
+  }
+  TEST_ASSERT_EQUAL(MEDIUM, brightness);
+}
+
+void test_idle_timeout_of_zero_never_turns_off() {
+  display::IdleTimer idle;
+  idle.begin(0, 0);
+  size_t brightness = MEDIUM;
+  TEST_ASSERT_EQUAL(-1, runMinutes(idle, brightness, 7 * 60, 21 * 60, 0));
+}
+
+void test_idle_count_survives_a_millis_wrap() {
+  display::IdleTimer idle;
+  const uint32_t start = 0xFFFFFFFFu - 30 * MINUTE_MS;  // wraps half an hour in
+  idle.begin(1, start);
+  size_t brightness = MEDIUM;
+  TEST_ASSERT_EQUAL(10 * 60, runMinutes(idle, brightness, 9 * 60, 11 * 60, start));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -426,5 +585,16 @@ int main() {
   RUN_TEST(test_clock_before_the_time_is_known);
   RUN_TEST(test_clock_without_a_local_offset);
   RUN_TEST(test_clock_keeps_moving_without_new_readings);
+  RUN_TEST(test_night_hours);
+  RUN_TEST(test_day_part_uses_the_clocks_local_time);
+  RUN_TEST(test_display_turns_off_after_daytime_without_a_touch);
+  RUN_TEST(test_night_pauses_the_idle_count);
+  RUN_TEST(test_night_turns_the_display_back_on);
+  RUN_TEST(test_touch_after_the_idle_timeout_restores_the_level);
+  RUN_TEST(test_a_touch_starts_the_count_again);
+  RUN_TEST(test_display_turned_off_by_tap_is_left_alone);
+  RUN_TEST(test_no_idle_timeout_while_the_local_time_is_unknown);
+  RUN_TEST(test_idle_timeout_of_zero_never_turns_off);
+  RUN_TEST(test_idle_count_survives_a_millis_wrap);
   return UNITY_END();
 }
