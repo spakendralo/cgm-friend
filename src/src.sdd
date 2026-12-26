@@ -8,7 +8,8 @@ Structure:
   ./glucose: Glucose reading model shared by the modules
   ./dexcom: Dexcom Share client
   ./display: Screen rendering and touch handling
-  ./settings: Settings file on the microSD card
+  ./settings: Settings file on the microSD card, and thresholds changed on the device
+  ./menu: Logic of the on-device configuration menu
   ./wifi: Wi-Fi connection management and network time
   ./timezone: POSIX time zone strings and the UTC offset they give
   ./orientation: Motion sensor and the choice of screen rotation
@@ -29,6 +30,8 @@ Must:
   Typing `hang` on the serial port stops the main loop on purpose, and `hang dexcom` stops the Dexcom task, so the
     automatic restart can be tested.
   A reminder that the display module reports as due for a sound plays the low beep for low and the high beep for high.
+  Thresholds saved or reset in the menu, which the display module reports, are first stored or cleared through @Settings
+    and then given back to the display, so they apply without a restart. The display is told when storing failed.
   Typing `beep low` or `beep high` on the serial port plays that beep, so the speaker can be tested.
 
 Must not:

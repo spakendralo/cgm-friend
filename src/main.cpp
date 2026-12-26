@@ -39,6 +39,8 @@ WifiConnection wifi;
 DexcomShareClient dexcomClient;
 bool settingsOk = false;
 Settings dexcomSettings;  // kept until the clock is set and the client starts
+GlucoseUnit unit = GlucoseUnit::MgDl;
+Settings::Thresholds fileThresholds{};  // as the settings file gives them, before stored ones apply
 bool dexcomStarted = false;
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
@@ -245,6 +247,23 @@ void playReminderSound() {
   }
 }
 
+// Stores or clears the thresholds the owner changed in the menu, then applies them.
+void handleThresholdRequest() {
+  const ConfigMenu::Request request = screen.takeThresholdRequest();
+  if (request.kind == ConfigMenu::Request::Kind::None) {
+    return;
+  }
+  const bool store = request.kind == ConfigMenu::Request::Kind::Store;
+  const bool ok = store ? Settings::storeThresholds(unit, request.thresholds, fileThresholds)
+                        : Settings::clearStoredThresholds();
+  Serial.printf("Settings: %s thresholds %s\n", store ? "storing" : "clearing stored", ok ? "done" : "failed");
+  if (ok) {
+    screen.setThresholds(store ? request.thresholds : fileThresholds);
+  } else {
+    screen.thresholdRequestFailed();
+  }
+}
+
 // The Dexcom task runs outside the loop watchdog, so the loop restarts the device if the task stops responding.
 void checkDexcomResponsive() {
   if (dexcomStarted && !dexcomClient.isResponsive(millis(), DEXCOM_RESPONSIVE_LIMIT_MS)) {
@@ -289,7 +308,17 @@ void setup() {
   screen.setRotation(orientation.upsideDown());
   sound.begin();
   if (settingsOk) {
-    screen.applySettings(result.settings);
+    Settings settings = result.settings;
+    unit = settings.unit;
+    fileThresholds = settings.thresholds;
+    switch (settings.applyStoredThresholds()) {
+      case Settings::StoredThresholds::None: break;
+      case Settings::StoredThresholds::Applied: Serial.println("Settings: using thresholds stored on the device"); break;
+      case Settings::StoredThresholds::Cleared:
+        Serial.println("Settings: file changed, stored thresholds cleared");
+        break;
+    }
+    screen.applySettings(settings, fileThresholds);
     screen.showReading(screenState());
     wifi.begin(result.settings);
     dexcomSettings = result.settings;
@@ -308,6 +337,7 @@ void loop() {
   }
   screen.poll();
   if (settingsOk) {
+    handleThresholdRequest();
     wifi.poll();
     // Certificate checks need the date, so the client starts after the first NTP sync of this startup.
     if (!dexcomStarted && wifi.isTimeSet()) {
