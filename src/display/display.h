@@ -83,6 +83,67 @@ class IdleTimer {
   size_t restore_ = 0;
 };
 
+// `35 min`, `2 h`, `2 h 5 min`.
+std::string formatDuration(int64_t durationMs);
+
+// The sound that is due for a reminder.
+enum class ReminderSound { None, Low, High };
+
+// Reminds of a value that stays above `high` or below `low`. The time out of range comes from the readings themselves,
+// so it is known right after a restart and does not include time without readings.
+class Reminder {
+ public:
+  static constexpr int HIGH_SNOOZE_MINUTES = 30;
+  static constexpr int LOW_SNOOZE_MINUTES = 10;
+  static constexpr int64_t SOUND_REPEAT_MS = 60 * 1000;
+
+  void begin(const Settings &settings);
+
+  // Call with every screen update. The reminder to show, for example `High for 2 h`, or empty.
+  std::string update(bool clockSet, int64_t nowMs, const GlucoseHistory &history);
+
+  // Answers to the shown reminder. Both hide it: snooze() for the snooze time of its side, ignore() until a reading is
+  // no longer on that side. A drop to urgent low ends both.
+  void snooze(int64_t nowMs);
+  void ignore();
+
+  // The snooze time of the shown reminder, in minutes.
+  int snoozeMinutes() const { return side_ == Side::High ? HIGH_SNOOZE_MINUTES : LOW_SNOOZE_MINUTES; }
+
+  // Whether update() last returned a reminder that is not answered since.
+  bool isShown() const { return shown_; }
+
+  // The sound due since the last call: when a reminder appears, then every SOUND_REPEAT_MS while it is shown.
+  ReminderSound takeSound();
+
+ private:
+  enum class Side { None, High, Low };
+  enum class Answer { None, Snoozed, Ignored };
+
+  Side sideOf(const GlucoseReading &reading) const;
+  bool isUrgent(const GlucoseReading &reading) const;
+  void answer(Answer answer);
+  void endOutdatedAnswer(const GlucoseHistory &history);
+  int64_t limitMs(Side side) const { return side == Side::High ? highLimitMs_ : lowLimitMs_; }
+
+  GlucoseUnit unit_ = GlucoseUnit::MgDl;
+  Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
+  int64_t highLimitMs_ = 0;  // 0 never reminds
+  int64_t lowLimitMs_ = 0;
+  bool shown_ = false;
+  Side side_ = Side::None;  // the run of out-of-range readings seen by the last update
+  int64_t startMs_ = 0;     // its first reading, which may have left the history since
+  int64_t lastMs_ = 0;      // its newest reading
+  bool urgent_ = false;     // which is urgent low
+  Answer answer_ = Answer::None;
+  Side answeredSide_ = Side::None;
+  int64_t answerCheckedMs_ = 0;  // the newest reading the answer is known to hold for
+  bool answerUrgent_ = false;    // whether that reading is urgent low
+  int64_t snoozedUntilMs_ = 0;
+  int64_t nextSoundMs_ = 0;
+  ReminderSound sound_ = ReminderSound::None;
+};
+
 // The next step of the cycle high, medium, low, off; after off it starts again at high.
 size_t nextBrightness(size_t index);
 
@@ -171,6 +232,22 @@ Offset driftOffset(uint32_t minute);
 // alternate every hour.
 bool graphOnTop(uint32_t minute);
 
+// The buttons that answer a reminder. They take the graph's place, side by side in the middle of the graph half.
+enum class ReminderButton { None, Snooze, Ignore };
+
+struct Rect {
+  int16_t x;
+  int16_t y;
+  int16_t width;
+  int16_t height;
+};
+
+// Where a button is drawn at no drift offset. `button` is not None.
+Rect reminderButtonRect(ReminderButton button, bool graphOnTop);
+
+// The button a touch pressed: it starts and ends on the same one. The buttons are drawn at the drift `offset`.
+ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset offset);
+
 // Blinks the no-entry sign: shown for BLINK_MS, then hidden for BLINK_MS. Wrap-safe for `millis()`.
 constexpr uint32_t BLINK_MS = 1000;
 
@@ -221,14 +298,14 @@ struct StatusLine {
 class Arduino_Canvas;
 class Arduino_CO5300;
 
-// Draws the glucose screen and status screens. A tap steps the brightness and a swipe switches the graph window. The
-// display turns off after daytime hours without a touch.
+// Draws the glucose screen and status screens. A tap answers a reminder or steps the brightness, and a swipe
+// switches the graph window. The display turns off after daytime hours without a touch.
 class GlucoseScreen {
  public:
   // Starts the panel, the PSRAM frame buffer and touch. Wire must already run on the touch I2C pins.
   bool begin();
 
-  // Unit, thresholds, time zone, night hours, the idle timeout and the starting brightness.
+  // Unit, thresholds, time zone, night hours, the idle timeout, the reminder limits and the starting brightness.
   void applySettings(const Settings &settings);
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
@@ -241,6 +318,9 @@ class GlucoseScreen {
   // Shows every screen upright or turned by 180°. The screen on the panel turns at once; nothing else changes.
   void setRotation(bool upsideDown);
 
+  // The sound due for a reminder since the last call. The caller plays it.
+  display::ReminderSound takeReminderSound() { return reminder_.takeSound(); }
+
  private:
   void present(const std::string &key);
   void updateClock();
@@ -251,6 +331,8 @@ class GlucoseScreen {
   void drawCentered(const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color);
   void drawTrend(GlucoseTrend trend, int16_t x, int16_t centerY, uint16_t color);
   void drawNoEntry(int16_t x, int16_t centerY);
+  void drawReminderButton(display::ReminderButton button, const std::string &label, const std::string &detail,
+                          bool graphOnTop);
   void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
   void handleTouch(display::Touch t);
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
@@ -278,9 +360,11 @@ class GlucoseScreen {
   uint16_t nightEnd_ = 7 * 60;
   display::DayPart dayPart_ = display::DayPart::Unknown;  // as of the last glucose screen
   display::IdleTimer idle_;
+  display::Reminder reminder_;
   TimeZone zone_;
   Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
   std::string shownKey_;
+  bool shownGraphOnTop_ = false;  // the order of the halves in the last glucose screen drawn
   uint32_t minute_ = 0;  // minutes of uptime, counted so that a `millis()` wrap does not disturb it
   uint32_t minuteStartMs_ = 0;
   display::Offset shownOffset_;  // the drift of the frame, as the viewer sees the picture

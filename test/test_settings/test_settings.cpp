@@ -115,6 +115,22 @@ void test_invalid_night_hours_and_idle_timeout() {
                               "must differ from the other night time"));
 }
 
+void test_reminder_limits() {
+  const SettingsResult defaults = Settings::parse(REQUIRED);
+  TEST_ASSERT_EQUAL(120, defaults.settings.highReminderMinutes);
+  TEST_ASSERT_EQUAL(30, defaults.settings.lowReminderMinutes);
+  const SettingsResult r = Settings::parse(REQUIRED + "high_reminder_minutes=300\nlow_reminder_minutes=0\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
+  TEST_ASSERT_EQUAL(300, r.settings.highReminderMinutes);
+  TEST_ASSERT_EQUAL(0, r.settings.lowReminderMinutes);
+  for (const char *key : {"high_reminder_minutes", "low_reminder_minutes"}) {
+    for (const char *bad : {"301", "1000", "-1", "1.5", "2h", ""}) {
+      const SettingsResult invalid = Settings::parse(REQUIRED + key + "=" + bad + "\n");
+      TEST_ASSERT_TRUE_MESSAGE(hasProblem(invalid, key, "must be a whole number of minutes from 0 to 300"), bad);
+    }
+  }
+}
+
 void test_timezone_key() {
   const SettingsResult ok = Settings::parse(REQUIRED + "timezone = <+03>-3\n");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(ok.status));
@@ -365,6 +381,7 @@ int main() {
   RUN_TEST(test_timezone_key);
   RUN_TEST(test_night_hours_and_idle_timeout);
   RUN_TEST(test_invalid_night_hours_and_idle_timeout);
+  RUN_TEST(test_reminder_limits);
   RUN_TEST(test_mmol_defaults);
   RUN_TEST(test_unit_after_thresholds);
   RUN_TEST(test_value_is_trimmed_and_keeps_hash_and_equals);

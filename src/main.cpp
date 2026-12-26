@@ -11,6 +11,7 @@
 #include "display/display.h"
 #include "orientation/orientation.h"
 #include "settings/settings.h"
+#include "sound/sound.h"
 #include "wifi/wifi.h"
 
 constexpr int PIN_I2C_SDA = 15;
@@ -33,6 +34,7 @@ const char *const NOTICE = "Not a medical device. Do not use it for treatment de
 
 GlucoseScreen screen;
 Orientation orientation;
+Sound sound;
 WifiConnection wifi;
 DexcomShareClient dexcomClient;
 bool settingsOk = false;
@@ -203,7 +205,8 @@ const char *resetReasonText(esp_reset_reason_t reason) {
   }
 }
 
-// Test aid for the automatic restart: `hang` stops the main loop, `hang dexcom` stops the Dexcom task.
+// Test aids: `hang` stops the main loop and `hang dexcom` the Dexcom task, for the automatic restart; `beep low` and
+// `beep high` play a beep.
 void handleSerialCommands() {
   static std::string line;
   while (Serial.available() > 0) {
@@ -224,7 +227,21 @@ void handleSerialCommands() {
       Serial.println("Stopping the Dexcom task on purpose; the device should restart within 3 min");
       dexcomClient.simulateHang();
     }
+    if (line == "beep low") {
+      sound.beep(Sound::Beep::Low);
+    }
+    if (line == "beep high") {
+      sound.beep(Sound::Beep::High);
+    }
     line.clear();
+  }
+}
+
+void playReminderSound() {
+  switch (screen.takeReminderSound()) {
+    case display::ReminderSound::Low: sound.beep(Sound::Beep::Low); break;
+    case display::ReminderSound::High: sound.beep(Sound::Beep::High); break;
+    case display::ReminderSound::None: break;
   }
 }
 
@@ -270,6 +287,7 @@ void setup() {
   // Without valid settings the screen still follows the sensor, so the instructions can be read either way up.
   orientation.begin(settingsOk ? result.settings : Settings());
   screen.setRotation(orientation.upsideDown());
+  sound.begin();
   if (settingsOk) {
     screen.applySettings(result.settings);
     screen.showReading(screenState());
@@ -304,6 +322,7 @@ void loop() {
       logWifiChanges();
       logReadingOffsetChanges();
       screen.showReading(screenState());
+      playReminderSound();
     }
   }
   delay(10);

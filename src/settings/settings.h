@@ -48,6 +48,9 @@ struct Settings {
   // Daytime hours without a touch before the display turns off; 0 never turns it off.
   uint8_t idleOffHours = 6;
   Rotation rotation = Rotation::Auto;
+  // Minutes above `high` or below `low` before a reminder; 0 never reminds.
+  uint16_t highReminderMinutes = 120;
+  uint16_t lowReminderMinutes = 30;
 
   static Thresholds defaultThresholds(GlucoseUnit unit);
 

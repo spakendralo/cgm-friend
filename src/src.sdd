@@ -12,13 +12,14 @@ Structure:
   ./wifi: Wi-Fi connection management and network time
   ./timezone: POSIX time zone strings and the UTC offset they give
   ./orientation: Motion sensor and the choice of screen rotation
+  ./sound: Beeps on the speaker
   ./hwcheck: Bench sketch that checks the board hardware, built as its own environment
 
 Owns:
   ./main.cpp
 
 Must:
-  Startup order is: display, settings, orientation, Wi-Fi, Dexcom Share.
+  Startup order is: display, settings, orientation, sound, Wi-Fi, Dexcom Share.
   The display can show a status message before any network connection exists.
   No module blocks the main loop for more than about 1 second, so the screen and touch stay responsive.
   Pins are defined as constants in the firmware and not taken from the board variant.
@@ -27,6 +28,8 @@ Must:
   The reason for the last reset, such as power on, crash or watchdog, is printed to serial at startup.
   Typing `hang` on the serial port stops the main loop on purpose, and `hang dexcom` stops the Dexcom task, so the
     automatic restart can be tested.
+  A reminder that the display module reports as due for a sound plays the low beep for low and the high beep for high.
+  Typing `beep low` or `beep high` on the serial port plays that beep, so the speaker can be tested.
 
 Must not:
   Let the display module call Dexcom Share or Wi-Fi code directly.

@@ -2,7 +2,8 @@ Spec: Hardware Check
 
 Purpose:
   A bench sketch, built as its own PlatformIO environment `hwcheck`, that confirms the board facts the firmware
-    relies on: the IO expander, the microSD card, CST820 touch, display brightness and the QMI8658 motion sensor.
+    relies on: the IO expander, the microSD card, CST820 touch, display brightness, the QMI8658 motion sensor and the
+    ES8311 audio codec and speaker.
   It is a diagnostic for the owner, separate from the dexcom-friend firmware.
 
 Owns:
@@ -13,12 +14,17 @@ Must:
   It uses the pins, display setup and IO expander startup sequence from /.specdd/bootstrap.project.md.
   Each check result is shown on the screen and printed to serial as pass or fail, with the reason for a failure.
   The microSD check reports the card type and size, and whether `/dexcom-friend.cfg` exists and its size.
-  Each tap shows its coordinates and steps the brightness through the cycle high (255), medium (128), low (32), off.
+  Each tap shows its coordinates, steps the brightness through the cycle high (255), medium (128), low (32), off, and
+    when the audio check passed steps the ES8311 DAC volume through test levels and plays a chime, showing the volume
+    register and dB on screen and serial.
   A tap while the display is off sets it back to high.
   The motion sensor check reports whether the QMI8658 answers at I2C address `0x6B` and its chip ID.
   After the checks, the accelerometer's x, y and z in g are shown on the screen and printed to serial about five
     times a second, with the axis that has the largest value and its sign, so the owner can tell which axis points to
     the top of the picture.
+  The audio check reports whether the ES8311 answers at I2C address `0x18` and its chip ID, starts I2S, enables the
+    speaker amplifier and plays a short two-tone chime.
+  Sending `tone` on the serial port replays the chime when the audio check passed.
   A failed check does not stop the other checks.
 
 Must not:
@@ -30,6 +36,7 @@ Depends on:
   @TouchDrvCSTXXX
   @SensorQMI8658
   @SD_MMC
+  @I2SClass
 
 Done when:
   The owner has run it on the board and every check passes.
@@ -51,3 +58,13 @@ Scenario: tap cycles brightness
   When the owner taps the screen four times
   Then the brightness goes medium, low, off
   And the fourth tap sets it back to high
+
+Scenario: speaker chime
+  Given the audio check passed
+  When the sketch starts or `tone` is sent on the serial port
+  Then the speaker plays a short two-tone chime
+
+Scenario: tap plays a tone
+  Given the touch and audio checks passed
+  When the owner taps the screen
+  Then the speaker steps to the next ES8311 volume level and plays a short chime

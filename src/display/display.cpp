@@ -167,6 +167,139 @@ bool IdleTimer::touched(uint32_t nowMillis, size_t &brightness) {
   return true;
 }
 
+std::string formatDuration(int64_t durationMs) {
+  const int64_t minutes = durationMs / 60000;
+  const int64_t hours = minutes / 60;
+  if (hours == 0) {
+    return std::to_string(minutes) + " min";
+  }
+  const std::string text = std::to_string(hours) + " h";
+  return minutes % 60 == 0 ? text : text + " " + std::to_string(minutes % 60) + " min";
+}
+
+namespace {
+
+// Whether the value is already moving back toward range.
+bool headsDown(GlucoseTrend trend) {
+  return trend == GlucoseTrend::FortyFiveDown || trend == GlucoseTrend::SingleDown || trend == GlucoseTrend::DoubleDown;
+}
+
+bool headsUp(GlucoseTrend trend) {
+  return trend == GlucoseTrend::FortyFiveUp || trend == GlucoseTrend::SingleUp || trend == GlucoseTrend::DoubleUp;
+}
+
+}  // namespace
+
+void Reminder::begin(const Settings &settings) {
+  *this = Reminder();
+  unit_ = settings.unit;
+  thresholds_ = settings.thresholds;
+  highLimitMs_ = settings.highReminderMinutes * 60000LL;
+  lowLimitMs_ = settings.lowReminderMinutes * 60000LL;
+}
+
+Reminder::Side Reminder::sideOf(const GlucoseReading &reading) const {
+  switch (bandFor(valueInUnit(reading, unit_), thresholds_)) {
+    case GlucoseBand::UrgentLow:
+    case GlucoseBand::Low: return Side::Low;
+    case GlucoseBand::High:
+    case GlucoseBand::VeryHigh: return Side::High;
+    case GlucoseBand::InRange: return Side::None;
+  }
+  return Side::None;
+}
+
+bool Reminder::isUrgent(const GlucoseReading &reading) const {
+  return bandFor(valueInUnit(reading, unit_), thresholds_) == GlucoseBand::UrgentLow;
+}
+
+// An answer holds while every reading since is on the same side, without a new drop to urgent low.
+void Reminder::endOutdatedAnswer(const GlucoseHistory &history) {
+  for (size_t i = 0; i < history.count && answer_ != Answer::None; ++i) {
+    const GlucoseReading &r = history.readings[i];
+    if (r.timestampMs <= answerCheckedMs_) {
+      continue;
+    }
+    const bool urgent = isUrgent(r);
+    if (sideOf(r) != answeredSide_ || (urgent && !answerUrgent_)) {
+      answer_ = Answer::None;
+    }
+    answerCheckedMs_ = r.timestampMs;
+    answerUrgent_ = urgent;
+  }
+}
+
+std::string Reminder::update(bool clockSet, int64_t nowMs, const GlucoseHistory &history) {
+  shown_ = false;
+  if (!clockSet || history.empty() || isStale(history.newest().ageMs(nowMs))) {
+    return "";
+  }
+  endOutdatedAnswer(history);
+  const GlucoseReading &newest = history.newest();
+  const Side side = sideOf(newest);
+  if (side == Side::None) {
+    side_ = Side::None;
+    return "";
+  }
+
+  // Back through the readings on this side, up to a reading elsewhere or a gap without current readings.
+  size_t first = history.count - 1;
+  while (first > 0 && sideOf(history.readings[first - 1]) == side &&
+         history.readings[first].timestampMs - history.readings[first - 1].timestampMs <= STALE_AFTER_MS) {
+    --first;
+  }
+  int64_t start = history.readings[first].timestampMs;
+  // A run that reaches the oldest reading held may have started earlier, when it continues the last known run.
+  if (first == 0 && side == side_ && startMs_ < start && start <= lastMs_) {
+    start = startMs_;
+  }
+  side_ = side;
+  startMs_ = start;
+  lastMs_ = newest.timestampMs;
+  urgent_ = isUrgent(newest);
+
+  const int64_t duration = lastMs_ - startMs_;
+  const bool high = side == Side::High;
+  if (limitMs(side) == 0 || duration < limitMs(side) || (high ? headsDown(newest.trend) : headsUp(newest.trend)) ||
+      answer_ == Answer::Ignored || (answer_ == Answer::Snoozed && nowMs < snoozedUntilMs_)) {
+    return "";
+  }
+  shown_ = true;
+  if (nowMs >= nextSoundMs_) {
+    sound_ = high ? ReminderSound::High : ReminderSound::Low;
+    nextSoundMs_ = nowMs + SOUND_REPEAT_MS;
+  }
+  return (high ? "High for " : "Low for ") + formatDuration(duration);
+}
+
+ReminderSound Reminder::takeSound() {
+  const ReminderSound due = sound_;
+  sound_ = ReminderSound::None;
+  return due;
+}
+
+void Reminder::answer(Answer answer) {
+  shown_ = false;
+  sound_ = ReminderSound::None;
+  answer_ = answer;
+  answeredSide_ = side_;
+  answerCheckedMs_ = lastMs_;
+  answerUrgent_ = urgent_;
+}
+
+void Reminder::snooze(int64_t nowMs) {
+  if (shown_) {
+    snoozedUntilMs_ = nowMs + snoozeMinutes() * 60000LL;
+    answer(Answer::Snoozed);
+  }
+}
+
+void Reminder::ignore() {
+  if (shown_) {
+    answer(Answer::Ignored);
+  }
+}
+
 size_t brightnessStart(Settings::Brightness brightness) {
   switch (brightness) {
     case Settings::Brightness::High: return 0;
@@ -285,6 +418,34 @@ bool graphOnTop(uint32_t minute) {
   return (minute / 60) % 2 == 1;
 }
 
+Rect reminderButtonRect(ReminderButton button, bool graphOnTop) {
+  constexpr int16_t HALF = PANEL_HEIGHT / 2;
+  constexpr int16_t SIDE = 8;  // beside and between the buttons
+  constexpr int16_t WIDTH = (PANEL_WIDTH - 3 * SIDE) / 2;
+  constexpr int16_t HEIGHT = 110;
+  Rect rect;
+  rect.x = button == ReminderButton::Ignore ? 2 * SIDE + WIDTH : SIDE;
+  rect.y = static_cast<int16_t>((graphOnTop ? 0 : HALF) + (HALF - HEIGHT) / 2);
+  rect.width = WIDTH;
+  rect.height = HEIGHT;
+  return rect;
+}
+
+ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset offset) {
+  for (ReminderButton button : {ReminderButton::Snooze, ReminderButton::Ignore}) {
+    const Rect rect = reminderButtonRect(button, graphOnTop);
+    auto inside = [&](Point p) {
+      const int x = p.x - offset.dx - rect.x;
+      const int y = p.y - offset.dy - rect.y;
+      return x >= 0 && x < rect.width && y >= 0 && y < rect.height;
+    };
+    if (inside(start) && inside(end)) {
+      return button;
+    }
+  }
+  return ReminderButton::None;
+}
+
 }  // namespace display
 
 #ifdef ARDUINO
@@ -359,10 +520,13 @@ constexpr int16_t STATUS_ASCENT = 15;      // FONT_SMALL
 constexpr int16_t STATUS_DESCENT = 4;
 constexpr int16_t STATUS_LINE = 20;
 constexpr size_t STATUS_LINES = 3;
+constexpr int16_t REMINDER_GAP = 5;        // between the age and a reminder, which is in FONT_MEDIUM
+constexpr size_t STATUS_LINES_BELOW_REMINDER = 2;
 constexpr int16_t CLOCK_GAP = 24;          // between the clock and the age in the age row
 constexpr int16_t CLOCK_ROW_GAP = 8;       // between the clock's own row and the headline
-// The tallest stack, a clock row, a headline, two detail lines and three status lines, is 208 px. It fits the half
-// at every drift offset: the half is 224 px, less CONTENT_GAP at the middle and DRIFT_MAX at the panel edge.
+// The tallest stacks, a clock row, a headline, two detail lines and three status lines, or a value, an age row, a
+// reminder and two status lines, are 208 px. They fit the half at every drift offset: the half is 224 px, less
+// CONTENT_GAP at the middle and DRIFT_MAX at the panel edge.
 
 // The graph half: the graph keeps GRAPH_PAD px from the half's top and bottom.
 constexpr int16_t GRAPH_PAD = 10;
@@ -380,6 +544,7 @@ constexpr uint16_t COLOR_GREEN = RGB565(40, 220, 60);
 constexpr uint16_t COLOR_YELLOW = RGB565(255, 230, 0);
 constexpr uint16_t COLOR_MAGENTA = RGB565(255, 60, 255);
 constexpr uint16_t COLOR_CYAN = RGB565(80, 210, 255);
+constexpr uint16_t COLOR_BUTTON = RGB565(55, 55, 65);
 
 // Dark shades of the band colours, for the graph zones.
 constexpr uint16_t COLOR_ZONE_RED = RGB565(64, 10, 10);
@@ -512,6 +677,7 @@ void GlucoseScreen::applySettings(const Settings &settings) {
   nightStart_ = settings.nightStartMinute;
   nightEnd_ = settings.nightEndMinute;
   idle_.begin(settings.idleOffHours, millis());
+  reminder_.begin(settings);
   setBrightnessIndex(display::brightnessStart(settings.brightness));
   shownKey_.clear();
 }
@@ -579,7 +745,9 @@ void GlucoseScreen::setRotation(bool upsideDown) {
 
 void GlucoseScreen::poll() {
   updateClock();
-  const size_t brightness = idle_.update(millis(), dayPart_, brightnessIndex_);
+  // The display does not turn off while a reminder waits for an answer: like unknown time, that does not count.
+  const size_t brightness =
+      idle_.update(millis(), reminder_.isShown() ? display::DayPart::Unknown : dayPart_, brightnessIndex_);
   if (brightness != brightnessIndex_) {
     setBrightnessIndex(brightness);
   }
@@ -627,6 +795,22 @@ void GlucoseScreen::handleTouch(display::Touch t) {
   if (idle_.touched(millis(), restored)) {
     setBrightnessIndex(restored);
     return;
+  }
+  if (reminder_.isShown() && brightnessIndex_ != display::BRIGHTNESS_OFF && shownKey_.rfind("reading|", 0) == 0) {
+    if (t != display::Touch::Tap) {
+      return;  // the buttons are in the graph's place, so there is no window to switch
+    }
+    const display::ReminderButton button = display::reminderButtonAt(
+        {touchStartX_, touchStartY_}, {touchLastX_, touchLastY_}, shownGraphOnTop_, shownOffset_);
+    if (button != display::ReminderButton::None) {
+      if (button == display::ReminderButton::Snooze) {
+        reminder_.snooze(state_.nowMs);
+      } else {
+        reminder_.ignore();
+      }
+      showReading(state_);
+      return;
+    }
   }
   const display::TouchOutcome outcome = display::applyTouch(t, brightnessIndex_, window_);
   if (outcome.brightness != brightnessIndex_) {
@@ -733,6 +917,25 @@ void GlucoseScreen::drawNoEntry(int16_t x, int16_t centerY) {
 
 int16_t GlucoseScreen::graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom) {
   return top + DOT_INSET + display::graphY(value, scale, bottom - top - 2 * DOT_INSET);
+}
+
+void GlucoseScreen::drawReminderButton(display::ReminderButton button, const std::string &label,
+                                       const std::string &detail, bool graphOnTop) {
+  const display::Rect rect = display::reminderButtonRect(button, graphOnTop);
+  canvas_->fillRoundRect(rect.x, rect.y, rect.width, rect.height, 14, COLOR_BUTTON);
+  auto print = [&](const std::string &text, const uint8_t *font, int16_t baseline, uint16_t color) {
+    const int16_t w = textWidth(text, font);
+    canvas_->setTextColor(color);
+    canvas_->setCursor(rect.x + (rect.width - w) / 2, rect.y + baseline);
+    canvas_->print(text.c_str());
+  };
+  const int16_t middle = rect.height / 2;
+  if (detail.empty()) {
+    print(label, FONT_LARGE, middle + 12, COLOR_WHITE);
+  } else {
+    print(label, FONT_LARGE, middle, COLOR_WHITE);
+    print(detail, FONT_MEDIUM, middle + 32, COLOR_MUTED);
+  }
 }
 
 void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom) {
@@ -864,6 +1067,12 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   dayPart_ = display::dayPart(state.clockSet, state.nowMs, hasZone_ ? &zone_ : nullptr, state.history, nightStart_,
                               nightEnd_);
   const bool graphOnTop = display::graphOnTop(minute_);
+  const std::string reminder = reminder_.update(state.clockSet, state.nowMs, state.history);
+  // A reminder brings the display back from the idle timeout, but not one turned off by tapping.
+  size_t restored;
+  if (!reminder.empty() && idle_.isOff() && idle_.touched(millis(), restored)) {
+    setBrightnessIndex(restored);
+  }
   // Decide what to show first, so an unchanged screen is not redrawn.
   std::string headline;  // replaces the value when there is no current reading
   std::string detail;
@@ -902,7 +1111,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   // No graph before the clock is set: its time axis ends at the current time.
   const bool graph = state.clockSet && !state.history.empty();
   std::string key = "reading|" + headline + "|" + detail + "|" + valueText + "|" + std::to_string(valueColor) + "|" +
-                    std::to_string(static_cast<int>(trend)) + "|" + clock + "|" + ageText + "|" + note + "|" + state.problem + "|" +
+                    std::to_string(static_cast<int>(trend)) + "|" + clock + "|" + ageText + "|" + reminder + "|" + note + "|" + state.problem + "|" +
                     (state.problemIsFatal ? "!" : "") + (graphOnTop ? "|graph-on-top" : "") +
                     (noEntry_ ? (noEntryVisible_ ? "|no-entry" : "|no-entry-hidden") : "");
   if (graph) {
@@ -919,8 +1128,9 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   const std::string statusText = state.problem.empty() ? note : state.problem;
   const uint16_t statusColor =
       !state.problem.empty() ? (state.problemIsFatal ? COLOR_RED : COLOR_YELLOW) : COLOR_MUTED;
+  const size_t statusLines = reminder.empty() ? STATUS_LINES : STATUS_LINES_BELOW_REMINDER;
   const std::vector<std::string> status =
-      statusText.empty() ? std::vector<std::string>() : limitedLines(statusText, FONT_SMALL, STATUS_LINES);
+      statusText.empty() ? std::vector<std::string>() : limitedLines(statusText, FONT_SMALL, statusLines);
   const std::vector<std::string> details =
       detail.empty() ? std::vector<std::string>() : limitedLines(detail, FONT_MEDIUM, DETAIL_LINES);
 
@@ -944,7 +1154,13 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
       height = detailBaseline + static_cast<int16_t>(details.size() - 1) * DETAIL_LINE + DETAIL_DESCENT;
     }
   }
-  const int16_t statusBaseline = height + STATUS_GAP + STATUS_ASCENT;
+  // The status area: a reminder on its first line, then a problem or note.
+  const int16_t reminderBaseline = height + REMINDER_GAP + DETAIL_ASCENT;
+  const int16_t statusBaseline =
+      reminder.empty() ? height + STATUS_GAP + STATUS_ASCENT : reminderBaseline + STATUS_LINE;
+  if (!reminder.empty()) {
+    height = reminderBaseline + DETAIL_DESCENT;
+  }
   if (!status.empty()) {
     height = statusBaseline + static_cast<int16_t>(status.size() - 1) * STATUS_LINE + STATUS_DESCENT;
   }
@@ -989,13 +1205,21 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
       drawCentered(details[n], FONT_MEDIUM, top + detailBaseline + static_cast<int16_t>(n) * DETAIL_LINE, COLOR_MUTED);
     }
   }
+  if (!reminder.empty()) {
+    drawCentered(reminder, FONT_MEDIUM, top + reminderBaseline, valueColor);
+  }
   canvas_->setFont(FONT_SMALL);
   canvas_->setTextColor(statusColor);
   for (size_t n = 0; n < status.size(); ++n) {
     canvas_->setCursor(MARGIN, top + statusBaseline + static_cast<int16_t>(n) * STATUS_LINE);
     canvas_->print(status[n].c_str());
   }
-  if (graph) {
+  shownGraphOnTop_ = graphOnTop;
+  if (!reminder.empty()) {
+    drawReminderButton(display::ReminderButton::Snooze, "Snooze", std::to_string(reminder_.snoozeMinutes()) + " min",
+                       graphOnTop);
+    drawReminderButton(display::ReminderButton::Ignore, "Ignore", "", graphOnTop);
+  } else if (graph) {
     drawGraph(state.history, state.nowMs, graphTop + GRAPH_PAD, graphTop + HALF - GRAPH_PAD);
   }
   present(key);
