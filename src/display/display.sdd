@@ -43,12 +43,23 @@ Must:
   The reminder text states only the side and the time, for example `High for 2 h`, `High for 2 h 5 min` or
     `Low for 35 min`. It is one centred line in the value's band colour at the top of the status area, in the font of
     the detail text. A connection problem or note then has the two lines below it.
-  A tap while the display is on and a reminder is shown hides the reminder at once and does nothing else. The reminder
-    stays hidden for the length of its limit, and is then shown again if it still applies. The two sides are snoozed
-    separately. Swipes do not snooze.
-  When a reminder appears while the display is off from the idle timeout, the display turns back on at the level it
-    had before. A reminder never turns on a display that was turned off by tapping, and one already shown does not
-    hold off the idle timeout.
+  While a reminder is shown, two buttons, `Snooze` with its time and `Ignore`, take the graph's place in the graph
+    half, side by side and at least 170 px wide and 100 px high. An answer hides the reminder at once and brings the
+    graph back.
+  `Snooze` hides the reminder for 30 minutes when high and 10 minutes when low. It is then shown again if it still
+    applies.
+  `Ignore` hides the reminder until a reading is no longer on that side of the range. Time without readings does not
+    end it. It is not stored, so a restart ends it.
+  A drop to urgent low from a reading that was not urgent low ends an earlier snooze or ignore, so the reminder is
+    shown again.
+  A button is pressed by a tap that starts and ends on it while the display is on. It does nothing else. Taps beside
+    the buttons act as usual, and swipes do nothing while the buttons are shown.
+  When a reminder is shown while the display is off from the idle timeout, the display turns back on at the level it
+    had before. The idle count pauses while a reminder is shown. A reminder never turns on a display that was turned
+    off by tapping.
+  A reminder is reported as due for a sound, with its side, when it appears and then every minute for as long as it is
+    shown, so the main loop can play it. There is at least a minute between two sounds, also when the trend hides and
+    shows the reminder. This is independent of the brightness, a display that is off and night hours.
   The glucose screen shows a clock with the local time as `HH:MM` in 24-hour format with a leading zero, for example
     `07:05`, in the age font and the muted colour.
   With a current value, the clock is in the age row, before the age and separated from it by a gap, and the row is
@@ -100,7 +111,7 @@ Must:
   When requests succeed but Dexcom has no newer reading, the screen says so.
   A touch is judged when the finger lifts. It is a swipe when, between touch-down and lift, it moved at least 60 px
     horizontally and further horizontally than vertically. Every other touch is a tap.
-  Each tap that does not snooze a reminder steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
+  Each tap that does not press a reminder button steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
   A tap or swipe while the display is off turns it on at high and changes nothing else, unless the idle timeout
     turned it off.
   During the day, when the display is on and nobody has touched it for `idle_off_hours` from @Settings, it turns off.
@@ -119,11 +130,12 @@ Must:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
     vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout,
-    reminders and their snooze, and turning touch coordinates build and run on the host, without display or touch code.
+    reminders, their buttons and answers, and turning touch coordinates build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
   Draw a unit label next to the value.
+  Play sounds itself.
 
 Depends on:
   @GlucoseReading
@@ -138,6 +150,7 @@ Exposes:
   @GlucoseScreen.showReading
   @GlucoseScreen.showStatus
   @GlucoseScreen.setRotation
+  @GlucoseScreen.takeReminderSound
 
 Tasks:
   [x] #1 Lay out the main glucose screen.
@@ -154,14 +167,16 @@ Tasks:
   [x] #12 Blink a no-entry sign in place of the trend arrow when the last attempt brought no new reading.
   [x] #13 Check on the board that the no-entry sign replaces the arrow and blinks.
   [ ] #14 Check on the board how often a late reading shows the no-entry sign in normal use.
-  [x] #15 Remind of a value that stays high or low, with a tap to snooze.
-  [ ] #16 Check on the board that the reminder is readable, fits above a two-line problem and is snoozed by a tap.
+  [x] #15 Remind of a value that stays high or low, with buttons to snooze or ignore.
+  [x] #17 Report when a reminder is due for a sound.
+  [x] #16 Check on the board that the reminder is readable and that both buttons are easy to hit.
+  [ ] #18 Check on the board that a reminder fits above a two-line connection problem.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
     vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout,
-    reminders and their snooze, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
+    reminders, their buttons and answers, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
 
 Scenario: swipe while upside down
   Given the rotation is 180° and the graph shows 3 hours
@@ -213,12 +228,27 @@ Scenario: gap in the readings
   When the screen updates
   Then no 2-hour reminder is shown
 
-Scenario: snooze by tap
-  Given `Low for 30 min` is shown, `low_reminder_minutes` is `30` and the brightness is low
-  When the person taps the screen
-  Then the reminder is hidden and the brightness is still low
-  And the next tap steps the brightness
-  And after 30 minutes the reminder is shown again if the readings are still below `low`
+Scenario: snooze
+  Given `Low for 30 min` is shown and the brightness is low
+  When the person taps `Snooze`
+  Then the reminder is hidden, the graph is back and the brightness is still low
+  And after 10 minutes the reminder is shown again if the readings are still below `low`
+
+Scenario: ignore
+  Given `High for 2 h` is shown
+  When the person taps `Ignore`
+  Then no reminder is shown while the readings stay above `high`
+  And after a reading in range, a new run of 2 hours above `high` is reminded of again
+
+Scenario: urgent low after ignore
+  Given the person ignored a low reminder at a value that was not urgent low
+  When a reading is below `urgent_low`
+  Then the reminder is shown again and a sound is due
+
+Scenario: reminder without an answer
+  Given a reminder is shown and nobody touches the screen
+  Then a sound is due when it appears and every minute after that
+  And no more sound is due once it is answered or no longer applies
 
 Scenario: reminder while the display is off
   Given the idle timeout turned the display off at medium brightness

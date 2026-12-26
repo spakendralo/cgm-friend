@@ -18,7 +18,7 @@ This Solution covers the firmware on one device: settings, Wi-Fi, Dexcom Share a
 The wearer uses a Dexcom G7, signs in to Dexcom with a username and has an account in the outside-US region (owner,
 2026-12-25). Email and phone-number logins are not required.
 
-Possible later additions, not part of this design: sound alerts, battery operation and Nightscout as a second data
+Possible later additions, not part of this design: sound alerts beyond the reminder beep (`FR-17`), battery operation and Nightscout as a second data
 source.
 
 ## Current State
@@ -71,7 +71,7 @@ below describes the target state.
     - **Verified by:** `AC-6`
 - **FR-7 - MUST:** Each tap on the screen steps to the next brightness level in a fixed cycle that ends with the
   display off: high (255), medium (128), low (32), off. A tap while the display is off starts the cycle again at high,
-  unless the idle timeout turned it off (`FR-13`). A tap that snoozes a reminder (`FR-16`) does not step it. After
+  unless the idle timeout turned it off (`FR-13`). A tap on a reminder button (`FR-16`) does not step it. After
   power-up the display starts at low, unless the settings file names another level.
     - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level); ISSUE-15
     - **Realized by:** SpecDD /src/display/display.sdd
@@ -158,13 +158,22 @@ below describes the target state.
 - **FR-16 - MUST:** When the readings have been above the high threshold for 2 hours, or below the low threshold for
   30 minutes, the glucose screen shows a reminder such as `High for 2 h` or `Low for 35 min` below the age. Both
   limits are settings in minutes, and 0 turns that reminder off. The reminder is hidden while the trend already points
-  back toward range, and is never shown for a stale reading (`FR-4`). A tap while it is shown snoozes it for the length
-  of its limit and does nothing else. A reminder that appears turns the display back on if the idle timeout turned it
-  off (`FR-13`), but not if the owner turned it off by tapping.
-    - **Source:** glucose-viewing#BR-5; ISSUE-13; owner decisions, 2026-12-26 (high and low only, a note snoozed by a
-      tap, wake only after the idle timeout, default limits)
+  back toward range, and is never shown for a stale reading (`FR-4`). While it is shown, two buttons take the graph's
+  place. `Snooze` hides the reminder for 30 minutes when high and 10 minutes when low. `Ignore` hides it until the
+  value has left that side of the range. A drop to urgent low ends both. A reminder turns the display back on if the
+  idle timeout turned it off (`FR-13`), but not if the owner turned it off by tapping.
+    - **Source:** glucose-viewing#BR-5; ISSUE-13; owner decisions, 2026-12-26 (high and low only, wake only after the
+      idle timeout, default limits, snooze times, ignore, urgent low reminds again)
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-18`
+
+- **FR-17 - MUST:** When a reminder (`FR-16`) appears, the device beeps: a low tone for low, a high tone for high, at a
+  codec volume of 0 dB. Without an answer it beeps again every minute, until the reminder is snoozed, ignored or no
+  longer applies. It beeps by day and by night, also while the display is off.
+    - **Source:** owner instructions, 2026-12-26 (beep, 0 dB, low and high tone, every minute without an answer);
+      ISSUE-11; ASSUMPTION: also at night, because a long low matters most while asleep
+    - **Realized by:** SpecDD /src/sound/sound.sdd, SpecDD /src/display/display.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-19`
 
 ## Quality Requirements
 
@@ -192,6 +201,7 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **settings:** reads the configuration file from the microSD card and reports problems with it.
 - **display:** draws readings and status messages and handles touch. It never fetches data itself.
 - **timezone:** turns a POSIX TZ string into the UTC offset at a given time. It depends on no other part.
+- **sound:** plays the low and the high beep; main starts them when the display reports a reminder as due for a sound.
 - **orientation:** reads the motion sensor and chooses the screen rotation; main passes it to the display.
 
 Readings are stored internally in mg/dL with a UTC timestamp. Conversion to mmol/L happens for display. Judging a
@@ -364,6 +374,27 @@ over NTP (`DEC-7`).
     - **Source:** ISSUE-13; owner decisions, 2026-12-26 (triggers and snooze); ASSUMPTION: the 15-minute gap follows the
       staleness limit in `FR-4`
 
+- **DEC-16 - Beep every minute until a reminder is answered**
+    - **Context:** `FR-17`. A single beep is easily missed. `glucose-viewing#CON-1` says the device is not an alarm.
+    - **Decision:** The sound accompanies a reminder of a long high or low, never a single value, and repeats every
+      minute without an answer. The tones are 600 Hz and 2000 Hz for 400 ms, played with the Arduino core's I2S
+      driver from their own task.
+    - **Alternatives:** One beep per reminder; treating no answer as a snooze; an audio library, which plain tones do
+      not need.
+    - **Consequences:** The device behaves like an alarm for long highs and lows, but `CON-1` still holds: it depends
+      on Wi-Fi and an unofficial interface, so the Dexcom app's alarms stay necessary. A long high at night beeps
+      until answered. There is no separate mute: a limit of 0 turns off both the text and the beep.
+    - **Source:** owner decisions, 2026-12-26; ISSUE-11; frequencies and length proposed by Claude and checked by
+      the owner on the board, 2026-12-26
+
+- **DEC-17 - Answer reminders with two buttons in the graph half**
+    - **Context:** `FR-16` needs two different answers, and a tap already steps the brightness (`FR-7`).
+    - **Decision:** `Snooze` and `Ignore` take the graph's place while a reminder is shown, each about 13 x 8 mm.
+    - **Alternatives:** Buttons below the reminder text, where only about 3 mm of height is left; one tap to snooze
+      and a long press to ignore, which cannot be seen on the screen.
+    - **Consequences:** The graph is hidden until the reminder is answered or ends. An ignore is forgotten at a restart.
+    - **Source:** owner decisions, 2026-12-26
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -374,6 +405,7 @@ over NTP (`DEC-7`).
 - `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card.
 - `SpecDD /src/timezone/timezone.sdd`: POSIX TZ strings and the UTC offset they give.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
+- `SpecDD /src/sound/sound.sdd`: speaker and beeps.
 - `SpecDD /src/orientation/orientation.sdd`: motion sensor and the choice of screen rotation.
 
 ## Acceptance Criteria
@@ -412,9 +444,12 @@ over NTP (`DEC-7`).
 - **AC-17:** With the Wi-Fi switched off, the next attempt to fetch replaces the trend arrow with a no-entry sign that
   blinks evenly, while the value stays steady in the same colour and place. After the Wi-Fi is back, the next new
   reading brings the arrow back. If no reading arrives, the sign disappears together with the value (`AC-4`).
-- **AC-18:** With `high_reminder_minutes=10` and `high` set below the current value, `High for 10 min` or longer appears
-  within about 15 minutes unless the trend points down. A tap removes it without changing the brightness, the next tap
-  steps the brightness, and the reminder returns about 10 minutes later.
+- **AC-18:** With `high_reminder_minutes=10` and `high` set below the current value, `High for 10 min` or longer and two
+  buttons appear within about 15 minutes unless the trend points down. `Snooze` brings the graph back without changing
+  the brightness, and the reminder returns about 30 minutes later. After `Ignore` it does not return.
+- **AC-19:** While the reminder of `AC-18` is shown, a high beep sounds every minute, also with the display off, and
+  stops when a button is pressed. With `low_reminder_minutes=10` and `low` set above the current value, clearly lower
+  beeps sound.
 
 ## Risks
 

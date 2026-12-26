@@ -45,7 +45,7 @@ The wearer is also the owner. Viewers are the wearer and other people near the d
 - **Age:** the time since the reading was measured, not since it was downloaded.
 - **Stale reading:** a reading too old to be presented as the current value.
 - **Range:** the band a value falls in, such as low, in range or high, divided by thresholds.
-- **Reminder:** a statement on the display that the value has been above or below range for a given time.
+- **Reminder:** a statement on the display, which may come with a short sound, that the value has been above or below range for a given time.
 - **mg/dL and mmol/L:** the two glucose units. 18 mg/dL is about 1 mmol/L.
 - **Dexcom Share:** Dexcom's cloud service that passes the wearer's readings to followers.
 - **Publisher account:** the wearer's Dexcom account, as opposed to a follower's account.

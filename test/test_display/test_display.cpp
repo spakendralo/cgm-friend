@@ -812,38 +812,164 @@ void test_run_longer_than_the_history_keeps_its_start() {
   assertText("High for 5 h 55 min", remind(restarted, h, 480));
 }
 
-// Scenario: snooze by tap
-void test_snoozed_reminder_returns_after_its_limit() {
+void assertSound(display::ReminderSound expected, display::Reminder &reminder) {
+  TEST_ASSERT_EQUAL(static_cast<int>(expected), static_cast<int>(reminder.takeSound()));
+}
+
+// Scenario: snooze
+void test_snooze_is_10_minutes_when_low_and_30_when_high() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory low;
+  addRun(low, 0, 30, 60);
+  assertText("Low for 30 min", remind(reminder, low, 30));
+  TEST_ASSERT_EQUAL(10, reminder.snoozeMinutes());
+  reminder.snooze(T0 + 31 * REMINDER_MIN_MS);
+  TEST_ASSERT_FALSE(reminder.isShown());
+  addRun(low, 35, 40, 60);
+  assertText("", remind(reminder, low, 40));
+  assertText("Low for 40 min", remind(reminder, low, 41));
+
+  reminder = newReminder();
+  GlucoseHistory high;
+  addRun(high, 0, 120, 220);
+  assertText("High for 2 h", remind(reminder, high, 120));
+  TEST_ASSERT_EQUAL(30, reminder.snoozeMinutes());
+  reminder.snooze(T0 + 120 * REMINDER_MIN_MS);
+  addRun(high, 125, 150, 220);
+  assertText("", remind(reminder, high, 149));
+  assertText("High for 2 h 30 min", remind(reminder, high, 150));
+}
+
+// Scenario: ignore
+void test_ignore_lasts_until_back_in_range() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 120, 220);
+  remind(reminder, h, 120);
+  reminder.ignore();
+  TEST_ASSERT_FALSE(reminder.isShown());
+  addRun(h, 125, 300, 220);
+  assertText("", remind(reminder, h, 300));
+  // An outage does not end it.
+  assertText("", remind(reminder, h, 330));
+  addRun(h, 340, 480, 220);
+  assertText("", remind(reminder, h, 480));
+  addRun(h, 485, 485, 150);
+  remind(reminder, h, 485);
+  addRun(h, 490, 610, 220);
+  assertText("High for 2 h", remind(reminder, h, 610));
+}
+
+void test_a_reading_in_range_filled_in_later_ends_ignore() {
   display::Reminder reminder = newReminder();
   GlucoseHistory h;
   addRun(h, 0, 30, 60);
-  assertText("Low for 30 min", remind(reminder, h, 30));
-  reminder.snooze(T0 + 31 * REMINDER_MIN_MS);
-  TEST_ASSERT_FALSE(reminder.isShown());
-  addRun(h, 35, 60, 60);
-  assertText("", remind(reminder, h, 60));
-  assertText("Low for 1 h", remind(reminder, h, 61));
+  remind(reminder, h, 30);
+  reminder.ignore();
+  addRun(h, 35, 35, 100);
+  addRun(h, 40, 70, 60);  // all fetched at once after an outage
+  assertText("Low for 30 min", remind(reminder, h, 70));
 }
 
-void test_the_sides_are_snoozed_separately() {
-  Settings settings;
-  settings.highReminderMinutes = 300;
-  display::Reminder reminder = newReminder(settings);
+// Scenario: urgent low after ignore
+void test_a_drop_to_urgent_low_ends_ignore_and_snooze() {
+  using display::ReminderSound;
+  for (bool ignore : {true, false}) {
+    display::Reminder reminder = newReminder();
+    GlucoseHistory h;
+    addRun(h, 0, 30, 60);
+    remind(reminder, h, 30);
+    ignore ? reminder.ignore() : reminder.snooze(T0 + 30 * REMINDER_MIN_MS);
+    assertText("", remind(reminder, h, 31));
+    assertSound(ReminderSound::None, reminder);
+    addRun(h, 35, 35, 53);
+    assertText("Low for 35 min", remind(reminder, h, 35));
+    assertSound(ReminderSound::Low, reminder);
+    // An answer given at urgent low holds while it stays urgent low, but not for another drop.
+    reminder.ignore();
+    addRun(h, 40, 40, 50);
+    assertText("", remind(reminder, h, 40));
+    addRun(h, 45, 45, 60);
+    assertText("", remind(reminder, h, 45));
+    addRun(h, 50, 50, 50);
+    assertText("Low for 50 min", remind(reminder, h, 50));
+  }
+}
+
+// Scenario: reminder without an answer
+void test_sound_every_minute_without_an_answer() {
+  using display::ReminderSound;
+  display::Reminder reminder = newReminder();
   GlucoseHistory h;
-  addRun(h, 0, 300, 220);
-  assertText("High for 5 h", remind(reminder, h, 300));
-  reminder.snooze(T0 + 300 * REMINDER_MIN_MS);
-  addRun(h, 305, 335, 60);
-  assertText("Low for 30 min", remind(reminder, h, 335));
+  addRun(h, 0, 115, 220);
+  remind(reminder, h, 119);
+  assertSound(ReminderSound::None, reminder);
+  addRun(h, 120, 120, 220);
+  for (int second = 0; second <= 300; ++second) {
+    reminder.update(true, T0 + 120 * REMINDER_MIN_MS + second * 1000, h);
+    assertSound(second % 60 == 0 ? ReminderSound::High : ReminderSound::None, reminder);
+  }
+  reminder.ignore();
+  remind(reminder, h, 127);
+  assertSound(ReminderSound::None, reminder);
 }
 
-void test_only_a_tap_on_a_lit_display_snoozes() {
-  using display::Touch;
-  TEST_ASSERT_TRUE(display::snoozesReminder(Touch::Tap, 2, true));
-  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::Tap, 2, false));
-  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::Tap, display::BRIGHTNESS_OFF, true));
-  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::SwipeLeft, 2, true));
-  TEST_ASSERT_FALSE(display::snoozesReminder(Touch::SwipeRight, 2, true));
+void test_changing_trend_does_not_sound_within_a_minute() {
+  using display::ReminderSound;
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 30, 60);
+  remind(reminder, h, 30);
+  assertSound(ReminderSound::Low, reminder);
+  addRun(h, 30, 30, 60, GlucoseTrend::FortyFiveUp);
+  assertText("", remind(reminder, h, 30));
+  addRun(h, 30, 30, 60);
+  assertText("Low for 30 min", remind(reminder, h, 30));
+  assertSound(ReminderSound::None, reminder);
+  // Hidden for longer: no sound while hidden, and one when it is back.
+  addRun(h, 35, 35, 60, GlucoseTrend::FortyFiveUp);
+  remind(reminder, h, 35);
+  assertSound(ReminderSound::None, reminder);
+  addRun(h, 40, 40, 60);
+  remind(reminder, h, 40);
+  assertSound(ReminderSound::Low, reminder);
+}
+
+void assertButton(display::ReminderButton expected, display::Point start, display::Point end, bool graphOnTop,
+                  display::Offset offset = {}) {
+  TEST_ASSERT_EQUAL(static_cast<int>(expected),
+                    static_cast<int>(display::reminderButtonAt(start, end, graphOnTop, offset)));
+}
+
+void test_reminder_buttons_are_large_and_in_the_graph_half() {
+  using display::ReminderButton;
+  for (bool onTop : {false, true}) {
+    const display::Rect snooze = display::reminderButtonRect(ReminderButton::Snooze, onTop);
+    const display::Rect ignore = display::reminderButtonRect(ReminderButton::Ignore, onTop);
+    const int top = onTop ? 0 : display::PANEL_HEIGHT / 2;
+    for (const display::Rect &r : {snooze, ignore}) {
+      TEST_ASSERT_TRUE(r.width >= 170 && r.height >= 100);
+      TEST_ASSERT_TRUE(r.x >= display::DRIFT_MAX && r.x + r.width <= display::PANEL_WIDTH - display::DRIFT_MAX);
+      TEST_ASSERT_TRUE(r.y >= top + display::DRIFT_MAX);
+      TEST_ASSERT_TRUE(r.y + r.height <= top + display::PANEL_HEIGHT / 2 - display::DRIFT_MAX);
+    }
+    TEST_ASSERT_TRUE(snooze.x + snooze.width < ignore.x);
+  }
+}
+
+void test_a_button_press_starts_and_ends_on_the_button() {
+  using display::ReminderButton;
+  assertButton(ReminderButton::Snooze, {90, 336}, {100, 340}, false);
+  assertButton(ReminderButton::Ignore, {270, 336}, {270, 336}, false);
+  assertButton(ReminderButton::Snooze, {90, 112}, {90, 112}, true);
+  assertButton(ReminderButton::None, {90, 112}, {90, 112}, false);    // the value half
+  assertButton(ReminderButton::None, {170, 336}, {200, 336}, false);  // from one button to the other
+  // The buttons move with the drift.
+  const display::Rect r = display::reminderButtonRect(ReminderButton::Snooze, false);
+  const display::Point corner = {r.x, r.y};
+  assertButton(ReminderButton::Snooze, corner, corner, false);
+  assertButton(ReminderButton::None, corner, corner, false, {1, 0});
+  assertButton(ReminderButton::Snooze, corner, corner, false, {-4, -4});
 }
 
 int main() {
@@ -903,8 +1029,13 @@ int main() {
   RUN_TEST(test_a_gap_or_a_reading_in_range_ends_the_run);
   RUN_TEST(test_no_reminder_without_a_current_reading);
   RUN_TEST(test_run_longer_than_the_history_keeps_its_start);
-  RUN_TEST(test_snoozed_reminder_returns_after_its_limit);
-  RUN_TEST(test_the_sides_are_snoozed_separately);
-  RUN_TEST(test_only_a_tap_on_a_lit_display_snoozes);
+  RUN_TEST(test_snooze_is_10_minutes_when_low_and_30_when_high);
+  RUN_TEST(test_ignore_lasts_until_back_in_range);
+  RUN_TEST(test_a_reading_in_range_filled_in_later_ends_ignore);
+  RUN_TEST(test_a_drop_to_urgent_low_ends_ignore_and_snooze);
+  RUN_TEST(test_sound_every_minute_without_an_answer);
+  RUN_TEST(test_changing_trend_does_not_sound_within_a_minute);
+  RUN_TEST(test_reminder_buttons_are_large_and_in_the_graph_half);
+  RUN_TEST(test_a_button_press_starts_and_ends_on_the_button);
   return UNITY_END();
 }
