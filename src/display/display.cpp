@@ -198,6 +198,11 @@ void Reminder::begin(const Settings &settings) {
   lowLimitMs_ = settings.lowReminderMinutes * 60000LL;
 }
 
+void Reminder::setThresholds(const Settings::Thresholds &thresholds) {
+  thresholds_ = thresholds;
+  side_ = Side::None;  // the known start was judged by the old thresholds
+}
+
 Reminder::Side Reminder::sideOf(const GlucoseReading &reading) const {
   switch (bandFor(valueInUnit(reading, unit_), thresholds_)) {
     case GlucoseBand::UrgentLow:
@@ -333,7 +338,19 @@ Point turnTouch(int16_t x, int16_t y, bool upsideDown) {
   return {static_cast<int16_t>(PANEL_WIDTH - 1 - x), static_cast<int16_t>(PANEL_HEIGHT - 1 - y)};
 }
 
-Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY) {
+bool hasSecondFinger(const uint8_t (&registers)[SECOND_FINGER_BYTES]) {
+  for (uint8_t value : registers) {
+    if (value != 0xFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY, bool twoFingers) {
+  if (twoFingers) {
+    return Touch::TwoFingers;
+  }
   const int dx = endX - startX;
   const int dy = endY - startY;
   const int ax = dx < 0 ? -dx : dx;
@@ -535,6 +552,13 @@ constexpr int16_t GRAPH_LABEL_GAP = 4;     // between the graph and its threshol
 constexpr int16_t RING_RADIUS = 5;  // the newest reading, the same in every window
 constexpr int16_t DOT_INSET = RING_RADIUS + 1;  // keeps every dot and the ring inside the graph
 
+// The configuration menu, around the rows and buttons placed by ConfigMenu.
+constexpr int16_t MENU_TITLE_BASELINE = 38;
+constexpr int16_t MENU_VALUE_BASELINE = 164;
+constexpr int16_t MENU_MESSAGE_BASELINE = 348;  // between the content and the bottom buttons
+constexpr int16_t MENU_TEXT_X = 28;
+constexpr int16_t MENU_SIGN = 40;               // the size of the minus and plus signs
+
 constexpr uint16_t COLOR_BLACK = RGB565_BLACK;
 constexpr uint16_t COLOR_WHITE = RGB565_WHITE;
 constexpr uint16_t COLOR_MUTED = RGB565(150, 150, 150);
@@ -640,6 +664,33 @@ void fillArrow(Arduino_GFX *gfx, float cx, float cy, int angleDeg, float length,
 
 TouchDrvCSTXXX touch;
 
+// SensorLib supports one finger on this chip, so the second one is read next to it.
+bool readSecondFinger() {
+  Wire.beginTransmission(CST816_SLAVE_ADDRESS);
+  Wire.write(display::SECOND_FINGER_REG);
+  if (Wire.endTransmission(false) != 0 ||
+      Wire.requestFrom(static_cast<uint8_t>(CST816_SLAVE_ADDRESS), display::SECOND_FINGER_BYTES) !=
+          display::SECOND_FINGER_BYTES) {
+    return false;
+  }
+  uint8_t registers[display::SECOND_FINGER_BYTES];
+  for (uint8_t &value : registers) {
+    value = static_cast<uint8_t>(Wire.read());
+  }
+  return display::hasSecondFinger(registers);
+}
+
+// The colour of the band a threshold borders on the side away from in range.
+uint16_t thresholdColor(ConfigMenu::Threshold threshold) {
+  switch (threshold) {
+    case ConfigMenu::Threshold::VeryHigh: return COLOR_MAGENTA;
+    case ConfigMenu::Threshold::High: return COLOR_YELLOW;
+    case ConfigMenu::Threshold::Low: return COLOR_ORANGE;
+    case ConfigMenu::Threshold::VeryLow: break;
+  }
+  return COLOR_RED;
+}
+
 }  // namespace
 
 bool GlucoseScreen::begin() {
@@ -669,7 +720,8 @@ bool GlucoseScreen::begin() {
   return true;
 }
 
-void GlucoseScreen::applySettings(const Settings &settings) {
+void GlucoseScreen::applySettings(const Settings &settings, const Settings::Thresholds &fileThresholds) {
+  menu_.begin(settings.unit, settings.thresholds, fileThresholds);
   unit_ = settings.unit;
   thresholds_ = settings.thresholds;
   hasZone_ = settings.hasTimeZone;
@@ -680,6 +732,27 @@ void GlucoseScreen::applySettings(const Settings &settings) {
   reminder_.begin(settings);
   setBrightnessIndex(display::brightnessStart(settings.brightness));
   shownKey_.clear();
+}
+
+void GlucoseScreen::setThresholds(const Settings::Thresholds &thresholds) {
+  thresholds_ = thresholds;
+  reminder_.setThresholds(thresholds);
+  menu_.setThresholds(thresholds);
+  shownKey_.clear();  // the thresholds are not in the key
+  showMenuOrReading();
+}
+
+void GlucoseScreen::thresholdRequestFailed() {
+  menu_.requestFailed();
+  showMenuOrReading();
+}
+
+void GlucoseScreen::showMenuOrReading() {
+  if (menu_.isOpen()) {
+    drawMenu();
+  } else if (hasState_) {
+    showReading(state_);
+  }
 }
 
 void GlucoseScreen::setBrightnessIndex(size_t index) {
@@ -766,6 +839,12 @@ void GlucoseScreen::poll() {
   if (noEntry_ && shownKey_.rfind("reading|", 0) == 0 && blink_.update(millis(), true) != noEntryVisible_) {
     showReading(state_);
   }
+  if (menu_.isOpen()) {
+    menu_.poll(millis());
+    if (!menu_.isOpen()) {
+      showMenuOrReading();
+    }
+  }
   if (!touchReady_ || millis() - lastTouchPollMs_ < TOUCH_POLL_MS) {
     return;
   }
@@ -782,9 +861,16 @@ void GlucoseScreen::poll() {
     if (!wasPressed_) {
       touchStartX_ = touchLastX_;
       touchStartY_ = touchLastY_;
+      twoFingers_ = false;
+    }
+    // The second finger drops out now and then while it is held, so one sighting is enough.
+    twoFingers_ = twoFingers_ || readSecondFinger();
+    if (menu_.isOpen()) {
+      menu_.press(millis(), touchLastX_ - shownOffset_.dx, touchLastY_ - shownOffset_.dy, twoFingers_);
+      drawMenu();
     }
   } else if (wasPressed_) {
-    handleTouch(display::classifyTouch(touchStartX_, touchStartY_, touchLastX_, touchLastY_));
+    handleTouch(display::classifyTouch(touchStartX_, touchStartY_, touchLastX_, touchLastY_, twoFingers_));
   }
   wasPressed_ = pressed;
 }
@@ -794,6 +880,18 @@ void GlucoseScreen::handleTouch(display::Touch t) {
   size_t restored;
   if (idle_.touched(millis(), restored)) {
     setBrightnessIndex(restored);
+    return;
+  }
+  if (menu_.isOpen()) {
+    menu_.release(millis(), t == display::Touch::Tap);
+    showMenuOrReading();
+    return;
+  }
+  if (t == display::Touch::TwoFingers && brightnessIndex_ != display::BRIGHTNESS_OFF) {
+    if (shownKey_.rfind("reading|", 0) == 0) {
+      menu_.open(millis());
+      drawMenu();
+    }
     return;
   }
   if (reminder_.isShown() && brightnessIndex_ != display::BRIGHTNESS_OFF && shownKey_.rfind("reading|", 0) == 0) {
@@ -1037,6 +1135,87 @@ std::vector<std::string> GlucoseScreen::limitedLines(const std::string &text, co
   return lines;
 }
 
+void GlucoseScreen::drawMenu() {
+  if (!ready_) {
+    return;
+  }
+  updateClock();
+  const ConfigMenu::Page page = menu_.page();
+  const bool editor = page == ConfigMenu::Page::Editor;
+  const bool confirm = page == ConfigMenu::Page::ConfirmReset;
+  const Settings::Thresholds &listed = confirm ? menu_.fileThresholds() : menu_.active();
+  std::string key = "menu|" + std::to_string(static_cast<int>(page)) + (menu_.failed() ? "|failed" : "");
+  if (editor) {
+    key += "|" + std::to_string(static_cast<int>(menu_.edited())) + "|" + std::to_string(menu_.editedValue());
+  } else {
+    for (ConfigMenu::Threshold threshold : ConfigMenu::THRESHOLDS) {
+      key += "|" + std::to_string(ConfigMenu::valueOf(listed, threshold));
+    }
+  }
+  if (key == shownKey_) {
+    return;
+  }
+
+  // A threshold's name on the left and its value on the right.
+  auto row = [&](ConfigMenu::Threshold threshold, int16_t baseline) {
+    const std::string value = display::formatValue(ConfigMenu::valueOf(listed, threshold), unit_);
+    const int16_t w = textWidth(value, FONT_LARGE);
+    canvas_->setTextColor(thresholdColor(threshold));
+    canvas_->setCursor(MENU_TEXT_X, baseline);
+    canvas_->print(ConfigMenu::name(threshold));
+    canvas_->setCursor(WIDTH - MENU_TEXT_X - w, baseline);
+    canvas_->print(value.c_str());
+  };
+
+  canvas_->fillScreen(COLOR_BLACK);
+  if (editor) {
+    drawCentered(ConfigMenu::name(menu_.edited()), FONT_LARGE, MENU_TITLE_BASELINE, thresholdColor(menu_.edited()));
+    drawCentered(display::formatValue(menu_.editedValue(), unit_), FONT_VALUE, MENU_VALUE_BASELINE, COLOR_WHITE);
+  } else {
+    drawCentered(confirm ? "Reset thresholds?" : "Settings", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
+  }
+  if (confirm) {
+    drawCentered("Back to dexcom-friend.cfg:", FONT_MEDIUM, 90, COLOR_MUTED);
+    int16_t baseline = 144;
+    for (ConfigMenu::Threshold threshold : ConfigMenu::THRESHOLDS) {
+      row(threshold, baseline);
+      baseline += 48;
+    }
+  }
+  if (menu_.failed()) {
+    drawCentered(confirm ? "Could not reset" : "Could not save", FONT_MEDIUM, MENU_MESSAGE_BASELINE, COLOR_RED);
+  }
+
+  for (const ConfigMenu::Button &b : menu_.buttons()) {
+    canvas_->fillRoundRect(b.x, b.y, b.width, b.height, 14, COLOR_BUTTON);
+    const int16_t centerX = b.x + b.width / 2;
+    const int16_t centerY = b.y + b.height / 2;
+    const char *label = "";
+    switch (b.action) {
+      case ConfigMenu::Action::Edit: row(b.threshold, centerY + 12); break;
+      case ConfigMenu::Action::Minus:
+      case ConfigMenu::Action::Plus: {
+        const uint16_t color = menu_.canStep(b.action) ? COLOR_WHITE : COLOR_MUTED;
+        canvas_->fillRect(centerX - MENU_SIGN / 2, centerY - 3, MENU_SIGN, 6, color);
+        if (b.action == ConfigMenu::Action::Plus) {
+          canvas_->fillRect(centerX - 3, centerY - MENU_SIGN / 2, 6, MENU_SIGN, color);
+        }
+        break;
+      }
+      case ConfigMenu::Action::Cancel: label = "Cancel"; break;
+      case ConfigMenu::Action::Save: label = "Save"; break;
+      case ConfigMenu::Action::Reset: label = "Reset"; break;
+      case ConfigMenu::Action::Close: label = "Close"; break;
+      case ConfigMenu::Action::None: break;
+    }
+    const int16_t w = textWidth(label, FONT_LARGE);
+    canvas_->setTextColor(COLOR_WHITE);
+    canvas_->setCursor(centerX - w / 2, centerY + 12);
+    canvas_->print(label);
+  }
+  present(key);
+}
+
 void GlucoseScreen::showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines) {
   if (!ready_) {
     return;
@@ -1072,6 +1251,10 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   size_t restored;
   if (!reminder.empty() && idle_.isOff() && idle_.touched(millis(), restored)) {
     setBrightnessIndex(restored);
+  }
+  if (menu_.isOpen()) {
+    drawMenu();
+    return;
   }
   // Decide what to show first, so an unchanged screen is not redrawn.
   std::string headline;  // replaces the value when there is no current reading

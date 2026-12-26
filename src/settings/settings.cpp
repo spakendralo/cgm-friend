@@ -4,6 +4,7 @@
 
 #ifdef ARDUINO
 #include <FS.h>
+#include <Preferences.h>
 #include <SD_MMC.h>
 #endif
 
@@ -44,6 +45,10 @@ constexpr int MGDL_MIN = 40;
 constexpr int MGDL_MAX = 400;
 constexpr int MMOL_TENTHS_MIN = 22;
 constexpr int MMOL_TENTHS_MAX = 222;
+
+// The record of stored thresholds: version, unit, then two sets of four little-endian 16-bit values.
+constexpr uint8_t STORED_VERSION = 1;
+constexpr size_t STORED_BYTES = 2 + 2 * 4 * 2;
 
 constexpr size_t SSID_MAX = 32;
 constexpr size_t WIFI_PASSWORD_MIN = 8;
@@ -193,6 +198,39 @@ Settings::Thresholds Settings::defaultThresholds(GlucoseUnit unit) {
     return {30, 39, 100, 139};
   }
   return {54, 70, 180, 250};
+}
+
+bool Settings::validThresholds(const Thresholds &t, GlucoseUnit unit) {
+  const bool mmol = unit == GlucoseUnit::MmolL;
+  return t.urgentLow >= (mmol ? MMOL_TENTHS_MIN : MGDL_MIN) && t.urgentLow < t.low && t.low < t.high &&
+         t.high < t.veryHigh && t.veryHigh <= (mmol ? MMOL_TENTHS_MAX : MGDL_MAX);
+}
+
+std::vector<uint8_t> Settings::encodeStoredThresholds(GlucoseUnit unit, const Thresholds &thresholds,
+                                                      const Thresholds &file) {
+  std::vector<uint8_t> record = {STORED_VERSION, static_cast<uint8_t>(unit == GlucoseUnit::MmolL ? 1 : 0)};
+  for (const Thresholds &t : {thresholds, file}) {
+    for (int16_t value : {t.urgentLow, t.low, t.high, t.veryHigh}) {
+      record.push_back(static_cast<uint8_t>(value & 0xFF));
+      record.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
+    }
+  }
+  return record;
+}
+
+bool Settings::decodeStoredThresholds(const std::vector<uint8_t> &record, GlucoseUnit unit, const Thresholds &file,
+                                      Thresholds &thresholds) {
+  if (record.size() != STORED_BYTES) {
+    return false;
+  }
+  auto value = [&](size_t i) { return static_cast<int16_t>(record[2 + 2 * i] | record[3 + 2 * i] << 8); };
+  const Thresholds stored = {value(0), value(1), value(2), value(3)};
+  // The version, unit and file thresholds must be the ones a record written now would have.
+  if (record != encodeStoredThresholds(unit, stored, file) || !validThresholds(stored, unit)) {
+    return false;
+  }
+  thresholds = stored;
+  return true;
 }
 
 SettingsResult Settings::parse(const std::string &text) {
@@ -433,6 +471,9 @@ constexpr char SETTINGS_PATH[] = "/dexcom-friend.cfg";
 // A real settings file is a few hundred bytes. A larger file is not read into memory.
 constexpr size_t SETTINGS_MAX_BYTES = 8 * 1024;
 
+constexpr char NVS_NAMESPACE[] = "dexcom-friend";
+constexpr char NVS_THRESHOLDS[] = "thresholds";
+
 SettingsResult withStatus(SettingsStatus status) {
   SettingsResult result;
   result.status = status;
@@ -463,6 +504,35 @@ SettingsResult Settings::load() {
   }
   SD_MMC.end();
   return result;
+}
+
+Settings::StoredThresholds Settings::applyStoredThresholds() {
+  Preferences nvs;
+  // Opened for writing, because a namespace that was never written cannot be opened read-only.
+  if (!nvs.begin(NVS_NAMESPACE, false) || !nvs.isKey(NVS_THRESHOLDS)) {
+    return StoredThresholds::None;
+  }
+  std::vector<uint8_t> record(nvs.getBytesLength(NVS_THRESHOLDS));
+  if (!record.empty()) {
+    record.resize(nvs.getBytes(NVS_THRESHOLDS, record.data(), record.size()));
+  }
+  if (decodeStoredThresholds(record, unit, thresholds, thresholds)) {
+    return StoredThresholds::Applied;
+  }
+  nvs.remove(NVS_THRESHOLDS);
+  return StoredThresholds::Cleared;
+}
+
+bool Settings::storeThresholds(GlucoseUnit unit, const Thresholds &thresholds, const Thresholds &file) {
+  Preferences nvs;
+  const std::vector<uint8_t> record = encodeStoredThresholds(unit, thresholds, file);
+  return nvs.begin(NVS_NAMESPACE, false) &&
+         nvs.putBytes(NVS_THRESHOLDS, record.data(), record.size()) == record.size();
+}
+
+bool Settings::clearStoredThresholds() {
+  Preferences nvs;
+  return nvs.begin(NVS_NAMESPACE, false) && (!nvs.isKey(NVS_THRESHOLDS) || nvs.remove(NVS_THRESHOLDS));
 }
 
 #endif

@@ -61,6 +61,11 @@ touch.disableAutoSleep();
 - Touch INT on GPIO 21 works: it gives several FALLING pulses (about 5–30) for every tap.
 - Touch keeps working while the brightness is 0.
 - Touch coordinates match the display's pixels as they come from the driver: no swap, mirror or scaling is needed.
+- **Two fingers can be detected, but not through SensorLib** (tested 2026-12-26). The point count in register `0x02` stays `1`, and `getTouchPoints()` returns one point.
+  - Registers `0x09`–`0x0C` hold the second finger's coordinates (`0x09`/`0x0A` x, `0x0B`/`0x0C` y, high nibbles are flags). Without a second finger all four read `0xFF`. This is undocumented.
+  - Read them with a separate I2C read of address `0x15` while a touch is active.
+  - The second finger shows up to about 20 ms after the first, and drops out now and then while held. Treat one sighting during a touch as a two-finger touch.
+  - Seen in 7 of 7 two-finger touches and in none of 3 one-finger taps.
 - One tap is read as one tap when a press is detected as a change from no touch points to at least one. No debounce is needed.
 
 ### Motion sensor (confirmed on the board 2026-12-26)

@@ -54,6 +54,18 @@ struct Settings {
 
   static Thresholds defaultThresholds(GlucoseUnit unit);
 
+  // Whether thresholds lie within Dexcom's reporting range and increase from `urgentLow` to `veryHigh`.
+  static bool validThresholds(const Thresholds &thresholds, GlucoseUnit unit);
+
+  // The record kept for thresholds changed on the device: a format version, the unit, the thresholds, and those the
+  // settings file gave at that time. Builds on the host, for tests.
+  static std::vector<uint8_t> encodeStoredThresholds(GlucoseUnit unit, const Thresholds &thresholds,
+                                                     const Thresholds &file);
+  // Reads such a record. False when it is damaged, of another version, or does not belong to this unit and these file
+  // thresholds because the file was edited since.
+  static bool decodeStoredThresholds(const std::vector<uint8_t> &record, GlucoseUnit unit, const Thresholds &file,
+                                     Thresholds &thresholds);
+
   // Parses and validates the text of a settings file. Builds on the host, for tests.
   static SettingsResult parse(const std::string &text);
 
@@ -61,6 +73,16 @@ struct Settings {
   // Mounts the microSD card, reads the settings file, parses it and unmounts the card.
   // The IO expander must already have set pin 7 HIGH at least 3 s earlier.
   static SettingsResult load();
+
+  enum class StoredThresholds { None, Applied, Cleared };
+
+  // Replaces the thresholds, which must still be those of a valid settings file, by the ones stored in NVS. Clears
+  // stored ones that no longer belong to the file.
+  StoredThresholds applyStoredThresholds();
+
+  // Both return whether they succeeded. `file` are the thresholds of the settings file.
+  static bool storeThresholds(GlucoseUnit unit, const Thresholds &thresholds, const Thresholds &file);
+  static bool clearStoredThresholds();
 #endif
 };
 

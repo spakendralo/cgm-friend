@@ -60,7 +60,7 @@ below describes the target state.
     - **Verified by:** `AC-4`
 - **FR-5 - MUST:** The value is coloured by five bands: urgent low, low, in range, high and very high. The four
   thresholds between them are configurable in the chosen unit, with defaults of 54, 70, 180 and 250 mg/dL, or 3,0,
-  3,9, 10,0 and 13,9 mmol/L.
+  3,9, 10,0 and 13,9 mmol/L. They can be changed in the settings file and on the device (`FR-18`).
     - **Source:** owner instruction, 2026-12-25 (five bands, all thresholds configurable in the chosen unit; colour lets
       the viewer judge the value faster)
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
@@ -71,7 +71,8 @@ below describes the target state.
     - **Verified by:** `AC-6`
 - **FR-7 - MUST:** Each tap on the screen steps to the next brightness level in a fixed cycle that ends with the
   display off: high (255), medium (128), low (32), off. A tap while the display is off starts the cycle again at high,
-  unless the idle timeout turned it off (`FR-13`). A tap on a reminder button (`FR-16`) does not step it. After
+  unless the idle timeout turned it off (`FR-13`). A tap on a reminder button (`FR-16`) or in the configuration menu
+  (`FR-18`) does not step it. After
   power-up the display starts at low, unless the settings file names another level.
     - **Source:** owner instruction, 2026-12-25 (a bedside device needs dimming; levels and starting level); ISSUE-15
     - **Realized by:** SpecDD /src/display/display.sdd
@@ -175,6 +176,22 @@ below describes the target state.
     - **Realized by:** SpecDD /src/sound/sound.sdd, SpecDD /src/display/display.sdd, SpecDD /src/src.sdd
     - **Verified by:** `AC-19`
 
+- **FR-18 - MUST:** Touching the glucose screen with two fingers opens a configuration menu in which the owner can
+  change the four thresholds of `FR-5`. The menu lists them; tapping one opens an editor with minus and plus buttons
+  that keep the thresholds in order and within Dexcom's range. A change applies only when it is saved, and then at
+  once, without a restart. The menu closes by its close button or after 60 s without a touch, which drops an unsaved
+  change. While the display is off, two fingers only turn it on, like a tap.
+    - **Source:** ISSUE-20; owner decisions, 2026-12-26 (list with an editor per threshold); ASSUMPTION: the 60 s
+      timeout, proposed by Claude
+    - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/display/display.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-20`
+
+- **FR-19 - MUST:** Thresholds saved in the menu survive a restart and override those in the settings file until the
+  owner resets them in the menu, after a confirmation, or changes the thresholds or the unit in the settings file.
+    - **Source:** ISSUE-20; owner decisions, 2026-12-26 (reset asks to confirm, a newer edit of the file wins)
+    - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-21`
+
 ## Quality Requirements
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
@@ -198,7 +215,10 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **glucose:** defines a reading, its trend, units and age. It depends on no other part.
 - **dexcom:** logs in, fetches readings and reports failures.
 - **wifi:** keeps the network connection up and reports its state.
-- **settings:** reads the configuration file from the microSD card and reports problems with it.
+- **settings:** reads the configuration file from the microSD card, reports problems with it, and stores thresholds
+  changed on the device.
+- **menu:** decides what the configuration menu shows and what a touch in it does. The display draws it; main stores
+  the changes.
 - **display:** draws readings and status messages and handles touch. It never fetches data itself.
 - **timezone:** turns a POSIX TZ string into the UTC offset at a given time. It depends on no other part.
 - **sound:** plays the low and the high beep; main starts them when the display reports a reminder as due for a sound.
@@ -250,14 +270,14 @@ over NTP (`DEC-7`).
       board. Touch needs a separate library (`DEC-8`).
     - **Source:** current configuration in `platformio.ini`
 - **DEC-6 - Keep settings on a microSD card**
-    - **Decision:** All settings, including passwords, are kept on the microSD card in the device.
+    - **Decision:** All settings, including passwords, are kept on the microSD card in the device. Thresholds changed on
+      the device are the only exception (`DEC-19`).
     - **Alternatives:** The chip's internal non-volatile storage needs no card, but can only be edited through the
       device. A split keeps passwords inside and everything else on the card.
     - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
       card can read the Wi-Fi and Dexcom passwords, which are stored unencrypted.
-    - **Format:** a read-only `key=value` text file, `/dexcom-friend.cfg`, edited on a computer. There is no on-device
-      setup flow. Details are in SpecDD /src/settings/settings.sdd.
-    - **Source:** owner decision, 2026-12-25
+    - **Format:** a read-only `key=value` text file, `/dexcom-friend.cfg`, edited on a computer. Details are in SpecDD /src/settings/settings.sdd.
+    - **Source:** owner decision, 2026-12-25; ISSUE-20 (thresholds)
 - **DEC-7 - Get the time over NTP from `pool.ntp.org`**
     - **Context:** A reading's age is the current time minus the reading's timestamp. The ESP32 has no battery-backed
       clock, so it must get the time after every power-up.
@@ -395,6 +415,30 @@ over NTP (`DEC-7`).
     - **Consequences:** The graph is hidden until the reminder is answered or ends. An ignore is forgotten at a restart.
     - **Source:** owner decisions, 2026-12-26
 
+- **DEC-18 - Detect a second finger from the CST820's raw registers**
+    - **Context:** `FR-18`. Taps and swipes are taken. SensorLib 0.5.2 supports one finger on this chip, and the chip
+      reports a point count of 1 even with two fingers.
+    - **Decision:** The firmware reads registers `0x09` to `0x0C` itself, next to the driver. They hold the second
+      finger's coordinates and are all `0xFF` without one. One sighting during a touch makes it a two-finger touch.
+    - **Alternatives:** A long press, a double tap or a vertical swipe with one finger, which the driver supports but
+      which are easier to make by accident or delay the reaction to a tap.
+    - **Consequences:** It relies on undocumented behaviour of the chip. The second finger appears up to about 20 ms
+      after the first and drops out now and then during a hold, so a single reading is not enough to rule it out.
+    - **Source:** ISSUE-20; test on the board, 2026-12-26 (seen in 7 of 7 two-finger touches and in none of 3
+      one-finger taps)
+
+- **DEC-19 - Keep thresholds changed on the device in the chip's non-volatile storage**
+    - **Context:** `FR-19`. The settings file stays read-only, so that a fault cannot damage the file with the
+      passwords.
+    - **Decision:** Saved thresholds are written to NVS as one record with a format version, the unit and the
+      thresholds the file gave at that time. If the file's unit or thresholds differ from that record at startup, the
+      file was edited later: it wins and the record is cleared.
+    - **Alternatives:** Writing the changes back to the file; saved thresholds that win until a reset, after which an
+      edit of the file would seem to have no effect.
+    - **Consequences:** Editing one threshold in the file drops all four saved ones. Other edits of the file keep them.
+      No password is stored in the chip by this. Later menu settings can get records of their own.
+    - **Source:** ISSUE-20; owner decision, 2026-12-26 (a newer edit of the file wins)
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -402,7 +446,8 @@ over NTP (`DEC-7`).
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
 - `SpecDD /src/wifi/wifi.sdd`: network choice, connection and reconnection.
-- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card.
+- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card and thresholds stored on the device.
+- `SpecDD /src/menu/menu.sdd`: pages and buttons of the configuration menu.
 - `SpecDD /src/timezone/timezone.sdd`: POSIX TZ strings and the UTC offset they give.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
 - `SpecDD /src/sound/sound.sdd`: speaker and beeps.
@@ -450,6 +495,11 @@ over NTP (`DEC-7`).
 - **AC-19:** While the reminder of `AC-18` is shown, a high beep sounds every minute, also with the display off, and
   stops when a button is pressed. With `low_reminder_minutes=10` and `low` set above the current value, clearly lower
   beeps sound.
+- **AC-20:** Two fingers on the glucose screen open the menu. Setting `High` below the current value and saving it
+  changes the value's colour and the graph's line as soon as the menu is closed. Cancelling, or leaving the menu
+  untouched for 60 s, changes nothing. Ordinary taps and swipes never open the menu.
+- **AC-21:** A saved threshold is still in effect after a power cycle. After `Reset` and its confirmation, or after a
+  threshold is edited in the settings file and the device restarted, the values of the file are in effect.
 
 ## Risks
 

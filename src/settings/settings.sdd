@@ -2,6 +2,7 @@ Spec: Device Settings
 
 Purpose:
   Read the device settings from a text file on the microSD card, so the owner can change them without re-flashing.
+  Keep thresholds changed on the device in the chip's non-volatile storage (NVS), where they override the file.
 
 Owns:
   ./settings.h
@@ -14,7 +15,8 @@ Must:
     urgent low, low, high and very high thresholds, brightness, time zone, night hours, the idle timeout, the
     screen rotation and the reminder limits.
   Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
-  The owner changes settings by editing that file on a computer. There is no on-device setup flow.
+  The owner changes settings by editing that file on a computer. Only the four thresholds can also be changed on the
+    device.
   Settings are read once at startup. A changed file takes effect after a restart.
   Each line is `key=value`. The value is everything after the first `=`, with surrounding whitespace removed.
   A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
@@ -49,21 +51,36 @@ Must:
     notice that the device is not for treatment decisions.
   A missing required key, an unknown key or an invalid value is reported on the screen by key name.
   A line with no `=` is reported by its line number, without its text, because it may be a mistyped password.
-  Parsing and validation of the file text build and run on the host, without Arduino or SD card code.
+  Stored thresholds are always a complete set of four, kept in NVS with a format version, the unit and the thresholds
+    the settings file gave when they were stored. They are written as one value, so a power loss leaves either the old
+    or the new set.
+  At startup, stored thresholds replace those of a valid settings file only when they are complete, valid by the rules
+    above, of a known format version, and stored under the same unit and the same file thresholds as the file gives now.
+    Otherwise the file wins and the stored thresholds are cleared. File thresholds are compared after defaults are
+    filled in.
+  Without a valid settings file, stored thresholds are neither used nor cleared.
+  Storing and clearing report whether they succeeded.
+  Parsing and validation of the file text, and the check of stored thresholds against the file, build and run on the
+    host, without Arduino, SD card or NVS code.
 
 Must not:
   Write to, change or delete the settings file.
   Treat `#` inside a value as a comment, because passwords may contain it.
   Show the value of a password key, on the screen or in serial output, including in error messages.
+  Store passwords or usernames in NVS.
 
 Depends on:
   @GlucoseUnit
   @TimeZone
   @SD_MMC
+  @Preferences
 
 Exposes:
   @Settings.load
   @Settings.parse
+  @Settings.applyStoredThresholds
+  @Settings.storeThresholds
+  @Settings.clearStoredThresholds
 
 Tasks:
   [x] #1 Read and validate the settings file.
@@ -73,9 +90,30 @@ Tasks:
   [x] #5 Read the optional `night_start`, `night_end` and `idle_off_hours` keys.
   [x] #6 Read the optional `rotation` key.
   [x] #7 Read the optional `high_reminder_minutes` and `low_reminder_minutes` keys.
+  [x] #8 Store thresholds in NVS, apply them at startup and clear them.
 
 Done when:
-  The parsing and validation rules are covered by native tests that pass with `pio test -e native`.
+  The parsing and validation rules and the check of stored thresholds are covered by native tests that pass with `pio test -e native`.
+
+Scenario: stored thresholds override the file
+  Given the file gives `high` as `180` and thresholds with `high` at `200` were stored on the device
+  When the device restarts with the same file
+  Then `high` is `200`
+
+Scenario: newer file edit wins
+  Given thresholds were stored while the file gave `high` as `180`
+  When the device starts with a file that gives `high` as `170`
+  Then all four thresholds are those of the file and the stored ones are cleared
+
+Scenario: unrelated file edit
+  Given thresholds were stored on the device
+  When the device starts with a file in which only `brightness` has changed
+  Then the stored thresholds are still in effect
+
+Scenario: unit changed
+  Given thresholds were stored in mg/dL
+  When the device starts with a file that has `unit=mmol`
+  Then the thresholds are those of the file, in mmol/L, and the stored ones are cleared
 
 Example:
   default unit: `mgdl`

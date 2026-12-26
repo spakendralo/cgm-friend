@@ -1,0 +1,84 @@
+Spec: Configuration Menu
+
+Purpose:
+  The logic of the on-device menu in which the owner changes glucose thresholds: its pages, what each touch does and
+    when it closes. It neither draws nor stores anything itself.
+
+Owns:
+  ./menu.h
+  ./menu.cpp
+  /test/test_menu/test_menu.cpp
+  @ConfigMenu
+
+References:
+  ../settings/settings.sdd
+
+Must:
+  The menu opens on the list page. It lists the active thresholds from the highest to the lowest, named `Very high`,
+    `High`, `Low` and `Very low`, with the buttons `Reset` and `Close` below them.
+  Tapping a threshold opens its editor, which shows its name, its value and the buttons `-`, `+`, `Cancel` and `Save`.
+  `-` and `+` change the value by one step: `1` mg/dL or `0,1` mmol/L.
+  A button is pressed by a touch that starts and ends on it, and acts when the finger lifts.
+  Holding `-` or `+` for 0.5 s starts repeating: 10 steps per second until the finger lifts or leaves the button. The
+    lift then adds no further step.
+  The value stops one step short of the neighbouring thresholds and at the ends of the allowed range from @Settings, so
+    the four thresholds are always valid and increasing.
+  `Save` reports the changed thresholds to be stored and returns to the list. `Cancel` returns to the list and drops
+    the change. `Save` without a change does the same as `Cancel`.
+  When storing fails, the page that asked for it stays open and says so, and the active thresholds are unchanged.
+  `Reset` opens a confirmation page with the four values from the settings file and the buttons `Cancel` and `Reset`.
+    Only its `Reset` reports that the stored thresholds are to be cleared; both buttons return to the list.
+  `Close` closes the menu. After 60 s without a touch the menu closes from any page and drops an unsaved change.
+  A touch beside the buttons, a swipe and a touch with two fingers do nothing in the menu, other than starting the 60 s
+    again.
+  List rows and buttons are at least 160 px wide and 60 px high, and at least 8 px apart.
+  Time comparisons stay correct when `millis()` wraps around.
+  The menu builds and runs on the host, without display or touch code.
+
+Depends on:
+  @Settings
+  @GlucoseUnit
+
+Exposes:
+  @ConfigMenu
+
+Tasks:
+  [x] #1 Implement the pages, the buttons with repeating, and the timeout.
+  [x] #2 Check on the board that rows and buttons are easy to hit and that repeating is easy to control.
+
+Done when:
+  The pages, value limits, repeating, saving, reset and the timeout are covered by native tests that pass with
+    `pio test -e native`.
+
+Scenario: change a threshold
+  Given the unit is mg/dL and `high` is `180`
+  When the person taps `High`, taps `+` twice and taps `Save`
+  Then thresholds with `high` at `182` are reported to be stored
+  And the list is shown
+
+Scenario: cancel a change
+  Given the editor shows `high` changed from `180` to `190`
+  When the person taps `Cancel`
+  Then the list shows `180` and nothing is reported to be stored
+
+Scenario: value stops at its neighbour
+  Given `low` is `70` and `urgent_low` is `54`
+  When the person holds `+` in the editor of `Very low`
+  Then the value stops at `69`
+
+Scenario: hold to repeat
+  Given the editor shows `180`
+  When the person holds `+` for 1.5 s
+  Then the value is about `190`
+  And lifting the finger does not change it further
+
+Scenario: reset needs confirmation
+  Given stored thresholds are in effect
+  When the person taps `Reset` in the list
+  Then the values from the settings file are shown and nothing has changed yet
+  And only after `Reset` is tapped again are the stored thresholds reported to be cleared
+
+Scenario: menu left open
+  Given the editor shows an unsaved change
+  When nobody touches the screen for 60 s
+  Then the menu is closed and the change is dropped

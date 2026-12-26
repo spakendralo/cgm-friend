@@ -972,6 +972,63 @@ void test_a_button_press_starts_and_ends_on_the_button() {
   assertButton(ReminderButton::Snooze, corner, corner, false, {-4, -4});
 }
 
+void test_second_finger_registers() {
+  // As recorded on the board.
+  const uint8_t none[display::SECOND_FINGER_BYTES] = {0xFF, 0xFF, 0xFF, 0xFF};
+  const uint8_t second[display::SECOND_FINGER_BYTES] = {0x41, 0x32, 0x11, 0x12};
+  TEST_ASSERT_FALSE(display::hasSecondFinger(none));
+  TEST_ASSERT_TRUE(display::hasSecondFinger(second));
+}
+
+void test_two_fingers_are_neither_tap_nor_swipe() {
+  using display::Touch;
+  TEST_ASSERT_TRUE(Touch::TwoFingers == display::classifyTouch(100, 100, 100, 100, true));
+  TEST_ASSERT_TRUE(Touch::TwoFingers == display::classifyTouch(200, 100, 100, 100, true));
+  TEST_ASSERT_TRUE(Touch::Tap == display::classifyTouch(100, 100, 100, 100));
+  const auto on = display::applyTouch(Touch::TwoFingers, 1, 1);
+  TEST_ASSERT_EQUAL(1, on.brightness);
+  TEST_ASSERT_EQUAL(1, on.window);
+  // Scenario: two fingers while the display is off
+  const auto off = display::applyTouch(Touch::TwoFingers, display::BRIGHTNESS_OFF, 1);
+  TEST_ASSERT_EQUAL(0, off.brightness);
+  TEST_ASSERT_EQUAL(1, off.window);
+}
+
+// Scenario: changed threshold applies at once
+void test_changed_thresholds_apply_to_reminders() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 120, 190);
+  assertText("High for 2 h", remind(reminder, h, 120));
+  reminder.setThresholds({54, 70, 200, 250});
+  assertText("", remind(reminder, h, 120));
+  reminder.setThresholds({54, 70, 180, 250});
+  assertText("High for 2 h", remind(reminder, h, 120));
+}
+
+void test_changed_thresholds_drop_a_start_older_than_the_history() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  for (int m = 0; m <= 480; m += 5) {
+    addRun(h, m, m, 220);
+    remind(reminder, h, m);
+  }
+  assertText("High for 8 h", remind(reminder, h, 480));
+  reminder.setThresholds({54, 70, 190, 250});
+  assertText("High for 5 h 55 min", remind(reminder, h, 480));
+}
+
+void test_changed_thresholds_keep_an_ignore() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 120, 220);
+  assertText("High for 2 h", remind(reminder, h, 120));
+  reminder.ignore();
+  reminder.setThresholds({54, 70, 190, 250});
+  addRun(h, 125, 125, 220);
+  assertText("", remind(reminder, h, 125));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -1037,5 +1094,10 @@ int main() {
   RUN_TEST(test_changing_trend_does_not_sound_within_a_minute);
   RUN_TEST(test_reminder_buttons_are_large_and_in_the_graph_half);
   RUN_TEST(test_a_button_press_starts_and_ends_on_the_button);
+  RUN_TEST(test_second_finger_registers);
+  RUN_TEST(test_two_fingers_are_neither_tap_nor_swipe);
+  RUN_TEST(test_changed_thresholds_apply_to_reminders);
+  RUN_TEST(test_changed_thresholds_drop_a_start_older_than_the_history);
+  RUN_TEST(test_changed_thresholds_keep_an_ignore);
   return UNITY_END();
 }

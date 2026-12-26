@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../glucose/glucose.h"
+#include "../menu/menu.h"
 #include "../settings/settings.h"
 
 enum class GlucoseBand { UrgentLow, Low, InRange, High, VeryHigh };
@@ -99,6 +100,10 @@ class Reminder {
 
   void begin(const Settings &settings);
 
+  // Judges the readings by new thresholds from the next update on. The time out of range is worked out again from the
+  // history; a snooze or ignore stays in force.
+  void setThresholds(const Settings::Thresholds &thresholds);
+
   // Call with every screen update. The reminder to show, for example `High for 2 h`, or empty.
   std::string update(bool clockSet, int64_t nowMs, const GlucoseHistory &history);
 
@@ -174,13 +179,21 @@ struct Point {
 Point turnTouch(int16_t x, int16_t y, bool upsideDown);
 
 // A touch, judged when the finger lifts.
-enum class Touch { Tap, SwipeLeft, SwipeRight };
+enum class Touch { Tap, SwipeLeft, SwipeRight, TwoFingers };
+
+// The CST820 keeps a second finger's coordinates in these registers. It counts one touch point all the same.
+constexpr uint8_t SECOND_FINGER_REG = 0x09;
+constexpr size_t SECOND_FINGER_BYTES = 4;
+
+// Whether these registers hold a second finger: without one they are all 0xFF.
+bool hasSecondFinger(const uint8_t (&registers)[SECOND_FINGER_BYTES]);
 
 // A swipe moved at least this far horizontally, and further horizontally than vertically.
 constexpr int16_t SWIPE_MIN_PX = 60;
 
-// Classifies a touch from where it started and where it was last seen before the finger lifted.
-Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY);
+// Classifies a touch from where it started and where it was last seen before the finger lifted. `twoFingers` is
+// whether a second finger was seen at least once during it.
+Touch classifyTouch(int16_t startX, int16_t startY, int16_t endX, int16_t endY, bool twoFingers = false);
 
 struct TouchOutcome {
   size_t brightness;
@@ -188,7 +201,8 @@ struct TouchOutcome {
 };
 
 // While the display is off, any touch turns it on at high and changes nothing else. Otherwise a tap steps the
-// brightness, a swipe left steps to the next longer window and a swipe right to the next shorter one.
+// brightness, a swipe left steps to the next longer window and a swipe right to the next shorter one. Two fingers
+// change neither.
 TouchOutcome applyTouch(Touch touch, size_t brightness, size_t window);
 
 // The vertical range of the graph, in the unit as drawn: whole mg/dL or tenths of mmol/L.
@@ -306,7 +320,15 @@ class GlucoseScreen {
   bool begin();
 
   // Unit, thresholds, time zone, night hours, the idle timeout, the reminder limits and the starting brightness.
-  void applySettings(const Settings &settings);
+  // `fileThresholds` are those of the settings file, which the menu's reset brings back.
+  void applySettings(const Settings &settings, const Settings::Thresholds &fileThresholds);
+
+  // What the owner asked for in the menu since the last call. The caller stores or clears the thresholds and answers
+  // with setThresholds() or thresholdRequestFailed().
+  ConfigMenu::Request takeThresholdRequest() { return menu_.takeRequest(); }
+  // Applies new thresholds at once.
+  void setThresholds(const Settings::Thresholds &thresholds);
+  void thresholdRequestFailed();
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
@@ -335,6 +357,8 @@ class GlucoseScreen {
                           bool graphOnTop);
   void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
   void handleTouch(display::Touch t);
+  void drawMenu();
+  void showMenuOrReading();
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
   // The width of the drawn pixels. `left`, when given, is how far they start right of the cursor.
   int16_t textWidth(const std::string &text, const uint8_t *font, int16_t *left = nullptr);
@@ -345,6 +369,8 @@ class GlucoseScreen {
   bool ready_ = false;
   bool touchReady_ = false;
   bool wasPressed_ = false;
+  bool twoFingers_ = false;  // a second finger was seen during the current touch
+  ConfigMenu menu_;
   int16_t touchStartX_ = 0;  // where the current touch started
   int16_t touchStartY_ = 0;
   int16_t touchLastX_ = 0;  // where it was last seen

@@ -1,10 +1,11 @@
 Spec: Glucose Display
 
 Purpose:
-  Draw the glucose screen and status messages on the AMOLED display, and handle touch.
+  Draw the glucose screen, the configuration menu and status messages on the AMOLED display, and handle touch.
 
 References:
   ../glucose/glucose.sdd
+  ../menu/menu.sdd
 
 Owns:
   ./display.h
@@ -110,8 +111,24 @@ Must:
   The current connection state is shown: Wi-Fi, login or Dexcom error, with its reason.
   When requests succeed but Dexcom has no newer reading, the screen says so.
   A touch is judged when the finger lifts. It is a swipe when, between touch-down and lift, it moved at least 60 px
-    horizontally and further horizontally than vertically. Every other touch is a tap.
-  Each tap that does not press a reminder button steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
+    horizontally and further horizontally than vertically. Every other touch is a tap, unless a second finger was seen
+    during it.
+  A touch during which a second finger was seen at least once, however it moved, is a two-finger touch. It never steps
+    the brightness, switches the window or presses a reminder button.
+  A second finger is read from the CST820's registers `0x09` to `0x0C`, which are all `0xFF` without one. The chip's
+    point count in register `0x02` stays `1` with two fingers.
+  A two-finger touch on the glucose screen opens the configuration menu when the finger lifts. While the display is off
+    it only turns the display on, like a tap. On a status screen it does nothing.
+  The menu takes the whole screen. It drifts, turns with the rotation and counts touches for the idle timeout like every
+    other screen, but its content does not swap halves. While it is open, touches only reach the menu.
+  Each threshold in the menu is shown in the number format of the chosen unit and in the colour of the band it borders
+    on the side away from in range.
+  While the menu is open, new readings and reminders do not replace it. Reminder sounds are still reported. When the
+    menu closes, the glucose screen is drawn at once with the current state.
+  New thresholds given to @GlucoseScreen.setThresholds apply at once to the band colours, the graph and the reminders.
+    The time out of range is then worked out again from @GlucoseHistory; a snooze or ignore stays in force. The
+    brightness, the graph window and the idle count are unchanged.
+  Each tap on the glucose screen or a status screen that does not press a reminder button steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
   A tap or swipe while the display is off turns it on at high and changes nothing else, unless the idle timeout
     turned it off.
   During the day, when the display is on and nobody has touched it for `idle_off_hours` from @Settings, it turns off.
@@ -128,16 +145,18 @@ Must:
   A changed window is drawn at once, without waiting for the next reading.
   After startup the brightness is the level from @Settings.
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
-    sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
-    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout,
-    reminders, their buttons and answers, and turning touch coordinates build and run on the host, without display or touch code.
+    sign is shown and its blinking, the brightness cycle, telling a swipe, a tap and a two-finger touch apart, the
+    window steps, the graph's vertical scale and dot positions in each window, the drift path, the half swap, night
+    hours, the idle timeout, reminders, their buttons and answers, changed thresholds, and turning touch coordinates build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
   Draw a unit label next to the value.
   Play sounds itself.
+  Store or clear thresholds itself.
 
 Depends on:
+  @ConfigMenu
   @GlucoseReading
   @GlucoseHistory
   @Settings
@@ -151,6 +170,9 @@ Exposes:
   @GlucoseScreen.showStatus
   @GlucoseScreen.setRotation
   @GlucoseScreen.takeReminderSound
+  @GlucoseScreen.takeThresholdRequest
+  @GlucoseScreen.setThresholds
+  @GlucoseScreen.thresholdRequestFailed
 
 Tasks:
   [x] #1 Lay out the main glucose screen.
@@ -171,12 +193,38 @@ Tasks:
   [x] #17 Report when a reminder is due for a sound.
   [x] #16 Check on the board that the reminder is readable and that both buttons are easy to hit.
   [ ] #18 Check on the board that a reminder fits above a two-line connection problem.
+  [x] #19 Open and draw the configuration menu, and apply changed thresholds at once.
+  [x] #20 Check on the board that two-finger touches open the menu reliably, and that taps and swipes never do,
+    also right after a two-finger touch.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
-    sign is shown and its blinking, the brightness cycle, telling a swipe from a tap, the window steps, the graph's
-    vertical scale and dot positions in each window, the drift path, the half swap, night hours, the idle timeout,
-    reminders, their buttons and answers, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
+    sign is shown and its blinking, the brightness cycle, telling a swipe, a tap and a two-finger touch apart, the
+    window steps, the graph's vertical scale and dot positions in each window, the drift path, the half swap, night
+    hours, the idle timeout, reminders, their buttons and answers, changed thresholds, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
+
+Scenario: open the menu
+  Given the glucose screen is shown at medium brightness with the 3-hour window
+  When the person touches the screen with two fingers and lifts them
+  Then the configuration menu is shown
+  And after closing it the brightness is medium and the window is 3 hours
+
+Scenario: two fingers while the display is off
+  Given the display is off
+  When the person touches the screen with two fingers
+  Then the display turns on as it does for a tap and the menu is not opened
+
+Scenario: changed threshold applies at once
+  Given a value of `190` mg/dL is shown in the high colour and `high` is `180`
+  When `high` is changed to `200` and the menu is closed
+  Then the value is drawn in the in-range colour and the graph's line is at `200`
+  And no reminder for high is shown
+
+Scenario: reminder while the menu is open
+  Given the menu is open
+  When a reminder becomes due
+  Then a sound is due and the menu stays on the screen
+  And the reminder is shown when the menu closes
 
 Scenario: swipe while upside down
   Given the rotation is 180° and the graph shows 3 hours

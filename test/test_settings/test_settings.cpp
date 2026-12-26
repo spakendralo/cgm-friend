@@ -374,6 +374,65 @@ void test_numbered_wifi_key_set_twice() {
   assertNoSecretsInProblems(r, "second-secret");
 }
 
+namespace {
+
+const Settings::Thresholds FILE_THRESHOLDS = {54, 70, 180, 250};
+const Settings::Thresholds SAVED = {55, 72, 200, 260};
+
+void assertRejected(const std::vector<uint8_t> &record, GlucoseUnit unit = GlucoseUnit::MgDl,
+                    const Settings::Thresholds &file = FILE_THRESHOLDS) {
+  Settings::Thresholds t = file;
+  TEST_ASSERT_FALSE(Settings::decodeStoredThresholds(record, unit, file, t));
+  TEST_ASSERT_EQUAL(file.high, t.high);  // untouched
+}
+
+}  // namespace
+
+// Scenario: stored thresholds override the file
+void test_stored_thresholds_override_the_same_file() {
+  const auto record = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
+  Settings::Thresholds t = FILE_THRESHOLDS;
+  // As at startup: the result replaces the file's thresholds in place.
+  TEST_ASSERT_TRUE(Settings::decodeStoredThresholds(record, GlucoseUnit::MgDl, t, t));
+  TEST_ASSERT_EQUAL(55, t.urgentLow);
+  TEST_ASSERT_EQUAL(72, t.low);
+  TEST_ASSERT_EQUAL(200, t.high);
+  TEST_ASSERT_EQUAL(260, t.veryHigh);
+}
+
+// Scenario: newer file edit wins
+void test_a_file_with_any_other_threshold_wins() {
+  const auto record = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
+  assertRejected(record, GlucoseUnit::MgDl, {53, 70, 180, 250});
+  assertRejected(record, GlucoseUnit::MgDl, {54, 71, 180, 250});
+  assertRejected(record, GlucoseUnit::MgDl, {54, 70, 170, 250});
+  assertRejected(record, GlucoseUnit::MgDl, {54, 70, 180, 251});
+}
+
+// Scenario: unit changed
+void test_stored_thresholds_of_another_unit_are_rejected() {
+  const auto record = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
+  assertRejected(record, GlucoseUnit::MmolL, Settings::defaultThresholds(GlucoseUnit::MmolL));
+  assertRejected(record, GlucoseUnit::MmolL);  // even with equal numbers
+}
+
+void test_damaged_stored_thresholds_are_rejected() {
+  const auto good = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
+  assertRejected({});
+  auto record = good;
+  record.pop_back();
+  assertRejected(record);
+  record = good;
+  record.push_back(0);
+  assertRejected(record);
+  record = good;
+  ++record[0];  // another format version
+  assertRejected(record);
+  assertRejected(Settings::encodeStoredThresholds(GlucoseUnit::MgDl, {55, 200, 72, 260}, FILE_THRESHOLDS));
+  assertRejected(Settings::encodeStoredThresholds(GlucoseUnit::MgDl, {39, 72, 200, 260}, FILE_THRESHOLDS));
+  assertRejected(Settings::encodeStoredThresholds(GlucoseUnit::MgDl, {55, 72, 200, 401}, FILE_THRESHOLDS));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_spec_example_file);
@@ -406,5 +465,9 @@ int main() {
   RUN_TEST(test_invalid_numbered_wifi_values);
   RUN_TEST(test_wifi_numbers_outside_2_to_5_are_unknown);
   RUN_TEST(test_numbered_wifi_key_set_twice);
+  RUN_TEST(test_stored_thresholds_override_the_same_file);
+  RUN_TEST(test_a_file_with_any_other_threshold_wins);
+  RUN_TEST(test_stored_thresholds_of_another_unit_are_rejected);
+  RUN_TEST(test_damaged_stored_thresholds_are_rejected);
   return UNITY_END();
 }
