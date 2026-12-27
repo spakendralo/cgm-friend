@@ -59,6 +59,7 @@ constexpr int MMOL_TENTHS_MAX = 222;
 constexpr uint8_t STORED_VERSION = 1;
 constexpr uint8_t STORED_VERSION_OTHER_UNIT = 2;
 constexpr uint8_t STORED_VERSION_WITH_VOLUME = 2;
+constexpr uint8_t STORED_VERSION_WITHOUT_REGION = 2;
 constexpr size_t STORED_HEADER_BYTES = 2;
 
 // The record of added networks: version, count, then for each the name and the password, each after its length.
@@ -213,8 +214,8 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
     case Settings::Group::Display: return {number(a.brightness), number(a.rotation)};
     case Settings::Group::NightIdle:
       return {number(a.nightStartMinute), number(a.nightEndMinute), number(a.idleOffHours)};
-    case Settings::Group::RegionTime: {
-      std::vector<int16_t> values = {number(a.dexcomRegion), number(a.timeZoneText.size())};
+    case Settings::Group::Time: {
+      std::vector<int16_t> values = {number(a.timeZoneText.size())};
       for (char c : a.timeZoneText) {
         values.push_back(static_cast<uint8_t>(c));
       }
@@ -229,7 +230,8 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
 bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settings::Adjustable &a) {
   const size_t least = group == Settings::Group::Thresholds || group == Settings::Group::Reminders ? 4
                        : group == Settings::Group::NightIdle                                       ? 3
-                                                                                                   : 2;
+                       : group == Settings::Group::Display                                         ? 2
+                                                                                                   : 1;
   if (v.size() < least) {
     return false;
   }
@@ -265,15 +267,13 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settin
       a.nightEndMinute = static_cast<uint16_t>(v[1]);
       a.idleOffHours = static_cast<uint8_t>(v[2]);
       return true;
-    case Settings::Group::RegionTime:
-      if (!within(0, static_cast<int>(Settings::Region::JP)) || !within(1, Settings::TIME_ZONE_MAX) ||
-          v.size() - 2 < static_cast<size_t>(v[1])) {
+    case Settings::Group::Time:
+      if (!within(0, Settings::TIME_ZONE_MAX) || v.size() - 1 < static_cast<size_t>(v[0])) {
         return false;
       }
-      a.dexcomRegion = static_cast<Settings::Region>(v[0]);
       a.timeZoneText.clear();
-      for (int i = 0; i < v[1]; ++i) {
-        a.timeZoneText += static_cast<char>(v[2 + i]);
+      for (int i = 0; i < v[0]; ++i) {
+        a.timeZoneText += static_cast<char>(v[1 + i]);
       }
       return a.timeZoneText.empty() || Settings::timeZoneProblem(a.timeZoneText) == nullptr;
   }
@@ -388,12 +388,8 @@ void readGroup(Settings::Group group,
       }
       break;
     }
-    case Settings::Group::RegionTime: {
-      const std::string *v = value(KEY_DEXCOM_REGION);
-      if (v != nullptr && !parseChoice(*v, REGION_TEXT, a.dexcomRegion)) {
-        problem(KEY_DEXCOM_REGION, "must be us, ous or jp");
-      }
-      v = value(KEY_TIMEZONE);
+    case Settings::Group::Time: {
+      const std::string *v = value(KEY_TIMEZONE);
       if (v != nullptr) {
         const char *wrong = *v == TIME_ZONE_AUTO ? nullptr : Settings::timeZoneProblem(*v);
         if (wrong != nullptr) {
@@ -465,8 +461,7 @@ const char *Settings::timeZoneProblem(const std::string &text) {
 
 Settings::Adjustable Settings::adjustable() const {
   return {thresholds, remindersOn,      highReminderMinutes, lowReminderMinutes, reminderVolume, brightness,
-          rotation,   nightStartMinute, nightEndMinute,      idleOffHours,       unit,           dexcomRegion,
-          timeZoneText};
+          rotation,   nightStartMinute, nightEndMinute,      idleOffHours,       unit,           timeZoneText};
 }
 
 void Settings::adjust(const Adjustable &values) {
@@ -481,7 +476,6 @@ void Settings::adjust(const Adjustable &values) {
   nightEndMinute = values.nightEndMinute;
   idleOffHours = values.idleOffHours;
   unit = values.unit;
-  dexcomRegion = values.dexcomRegion;
   timeZoneText = values.timeZoneText;
 }
 
@@ -515,9 +509,8 @@ std::vector<Settings::Field> Settings::fields(Group group, const Adjustable &a) 
     case Group::Display:
       return {{KEY_BRIGHTNESS, BRIGHTNESS_TEXT[static_cast<int>(a.brightness)]},
               {KEY_ROTATION, ROTATION_TEXT[static_cast<int>(a.rotation)]}};
-    case Group::RegionTime:
-      return {{KEY_DEXCOM_REGION, REGION_TEXT[static_cast<int>(a.dexcomRegion)]},
-              {KEY_TIMEZONE, a.timeZoneText.empty() ? TIME_ZONE_AUTO : a.timeZoneText}};
+    case Group::Time:
+      return {{KEY_TIMEZONE, a.timeZoneText.empty() ? TIME_ZONE_AUTO : a.timeZoneText}};
     case Group::NightIdle: break;
   }
   return {{KEY_NIGHT_START, timeText(a.nightStartMinute)},
@@ -568,6 +561,7 @@ std::vector<uint8_t> Settings::encodeStored(Group group, const Adjustable &value
   std::vector<uint8_t> record = {
       thresholds && values.unit != file.unit ? STORED_VERSION_OTHER_UNIT
       : group == Group::Reminders            ? STORED_VERSION_WITH_VOLUME
+      : group == Group::Time                 ? STORED_VERSION_WITHOUT_REGION
                                              : STORED_VERSION,
       static_cast<uint8_t>(thresholds && values.unit == GlucoseUnit::MmolL ? 1 : 0)};
   for (const Adjustable *a : {&values, &file}) {
@@ -590,6 +584,18 @@ bool Settings::decodeStored(Group group, const std::vector<uint8_t> &given, cons
     record[0] = STORED_VERSION_WITH_VOLUME;
     record.insert(record.end(), std::begin(volume), std::end(volume));
     record.insert(record.begin() + STORED_HEADER_BYTES + LIMITS_BYTES, std::begin(volume), std::end(volume));
+  }
+  // Time zones were once stored with the Dexcom region before the length of each text. The region is dropped.
+  if (group == Group::Time && record.size() >= STORED_HEADER_BYTES + 4 && record[0] == STORED_VERSION) {
+    const auto first = record.begin() + STORED_HEADER_BYTES;
+    record.erase(first, first + 2);
+    const size_t length = record[STORED_HEADER_BYTES] | record[STORED_HEADER_BYTES + 1] << 8;
+    const size_t second = STORED_HEADER_BYTES + 2 + 2 * length;
+    if (record.size() < second + 2) {
+      return false;
+    }
+    record.erase(record.begin() + second, record.begin() + second + 2);
+    record[0] = STORED_VERSION_WITHOUT_REGION;
   }
   if (record.size() < STORED_HEADER_BYTES || record.size() % 2 != 0) {
     return false;
@@ -801,6 +807,10 @@ SettingsResult Settings::parse(const std::string &text) {
     }
   }
 
+  if (has(KEY_DEXCOM_REGION) && !parseChoice(value(KEY_DEXCOM_REGION), REGION_TEXT, s.dexcomRegion)) {
+    problem(KEY_DEXCOM_REGION, "must be us, ous or jp");
+  }
+
   const bool unitKnown = !has(KEY_UNIT) || parseUnit(value(KEY_UNIT), s.unit);
   if (!unitKnown) {
     problem(KEY_UNIT, UNIT_PROBLEM);
@@ -847,7 +857,7 @@ const char *storedKey(Settings::Group group) {
     case Settings::Group::Thresholds: return "thresholds";
     case Settings::Group::Reminders: return "reminders";
     case Settings::Group::Display: return "display";
-    case Settings::Group::RegionTime: return "region_time";
+    case Settings::Group::Time: return "region_time";  // its name when it had the Dexcom region
     case Settings::Group::NightIdle: break;
   }
   return "night_idle";

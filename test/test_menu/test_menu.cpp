@@ -169,7 +169,7 @@ void test_top_page_lists_the_groups_and_closes() {
   tap(menu, Action::More);
   const auto second = menu.buttons();
   TEST_ASSERT_EQUAL(5, second.size());
-  TEST_ASSERT_EQUAL_STRING("Region & time", ConfigMenu::name(second[0].group));
+  TEST_ASSERT_EQUAL_STRING("Time", ConfigMenu::name(second[0].group));
   TEST_ASSERT_TRUE(second[1].action == Action::OpenWifi && second[2].action == Action::Reset);
   tap(menu, Action::More);  // back to the first part
   TEST_ASSERT_TRUE(menu.buttons()[4].action == Action::OpenSetup);
@@ -179,7 +179,7 @@ void test_top_page_lists_the_groups_and_closes() {
 
 void test_group_pages_list_their_settings_and_go_back() {
   ConfigMenu menu = openMenu();
-  const size_t counts[] = {5, 4, 2, 3, 2};
+  const size_t counts[] = {5, 4, 2, 3, 1};
   for (size_t i = 0; i < 5; ++i) {
     tap(menu, Settings::GROUPS[i]);
     assertPage(Page::Group, menu);
@@ -639,18 +639,13 @@ void test_change_the_unit() {
   TEST_ASSERT_EQUAL(101, menu.editedValue());
 }
 
-void test_choose_region_and_time_zone() {
-  ConfigMenu menu = openGroup(Group::RegionTime);
-  tap(menu, Item::DexcomRegion);
-  choose(menu, static_cast<int>(Settings::Region::JP));
-  auto request = menu.takeRequest();
-  TEST_ASSERT_TRUE(request.group == Group::RegionTime && request.values.dexcomRegion == Settings::Region::JP);
-  menu.setActive(request.values);
+void test_choose_a_time_zone() {
+  ConfigMenu menu = openGroup(Group::Time);
   tap(menu, Item::TimeZone);
   choose(menu, 10);
-  request = menu.takeRequest();
+  const auto request = menu.takeRequest();
+  TEST_ASSERT_TRUE(request.group == Group::Time);
   TEST_ASSERT_EQUAL_STRING("JST-9", request.values.timeZoneText.c_str());
-  TEST_ASSERT_TRUE(request.values.dexcomRegion == Settings::Region::JP);
   menu.setActive(request.values);
   TEST_ASSERT_EQUAL(10, ConfigMenu::valueOf(menu.active(), Item::TimeZone));
   tap(menu, Item::TimeZone);
@@ -661,7 +656,7 @@ void test_choose_region_and_time_zone() {
 void test_type_a_time_zone() {
   Settings::Adjustable active = defaults();
   active.timeZoneText = "MST7";
-  ConfigMenu menu = openGroup(Group::RegionTime, active);
+  ConfigMenu menu = openGroup(Group::Time, active);
   tap(menu, Item::TimeZone);
   choose(menu, ConfigMenu::OTHER_TIME_ZONE);
   assertPage(Page::Text, menu);
@@ -858,7 +853,7 @@ int main() {
   RUN_TEST(test_phone_setup_page);
   RUN_TEST(test_buttons_are_large_apart_and_inside_the_panel_at_every_drift);
   RUN_TEST(test_change_the_unit);
-  RUN_TEST(test_choose_region_and_time_zone);
+  RUN_TEST(test_choose_a_time_zone);
   RUN_TEST(test_type_a_time_zone);
   RUN_TEST(test_every_printable_character_can_be_typed);
   RUN_TEST(test_add_a_network);

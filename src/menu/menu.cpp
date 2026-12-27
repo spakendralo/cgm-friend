@@ -53,7 +53,6 @@ void setValue(Settings::Adjustable &s, ConfigMenu::Item item, int16_t value) {
     case Item::NightEnd: s.nightEndMinute = static_cast<uint16_t>(value); break;
     case Item::IdleOff: s.idleOffHours = static_cast<uint8_t>(value); break;
     case Item::Unit: s = Settings::withUnit(s, static_cast<GlucoseUnit>(value)); break;
-    case Item::DexcomRegion: s.dexcomRegion = static_cast<Settings::Region>(value); break;
     case Item::TimeZone:
       s.timeZoneText = value > 0 ? TimeZone::common()[static_cast<size_t>(value - 1)].text : "";
       break;
@@ -99,7 +98,7 @@ const char *ConfigMenu::name(Group group) {
     case Group::Thresholds: return "Thresholds";
     case Group::Reminders: return "Reminders";
     case Group::Display: return "Display";
-    case Group::RegionTime: return "Region & time";
+    case Group::Time: return "Time";
     case Group::NightIdle: break;
   }
   return "Night & idle";
@@ -120,7 +119,6 @@ const char *ConfigMenu::name(Item item) {
     case Item::NightStart: return "Night from";
     case Item::NightEnd: return "Night until";
     case Item::Unit: return "Unit";
-    case Item::DexcomRegion: return "Dexcom";
     case Item::TimeZone: return "Time zone";
     case Item::IdleOff: break;
   }
@@ -132,7 +130,7 @@ std::vector<ConfigMenu::Item> ConfigMenu::items(Group group) {
     case Group::Thresholds: return {Item::VeryHigh, Item::High, Item::Low, Item::VeryLow, Item::Unit};
     case Group::Reminders: return {Item::RemindersOn, Item::HighReminder, Item::LowReminder, Item::ReminderVolume};
     case Group::Display: return {Item::Brightness, Item::Rotation};
-    case Group::RegionTime: return {Item::DexcomRegion, Item::TimeZone};
+    case Group::Time: return {Item::TimeZone};
     case Group::NightIdle: break;
   }
   return {Item::NightStart, Item::NightEnd, Item::IdleOff};
@@ -152,8 +150,6 @@ std::vector<int16_t> ConfigMenu::choices(Item item) {
       return {number(Settings::Rotation::Auto), number(Settings::Rotation::Upright),
               number(Settings::Rotation::UpsideDown)};
     case Item::Unit: return {number(GlucoseUnit::MgDl), number(GlucoseUnit::MmolL)};
-    case Item::DexcomRegion:
-      return {number(Settings::Region::US), number(Settings::Region::OUS), number(Settings::Region::JP)};
     case Item::TimeZone: {
       std::vector<int16_t> all;
       for (size_t i = 0; i <= TimeZone::common().size(); ++i) {
@@ -181,7 +177,6 @@ int16_t ConfigMenu::valueOf(const Settings::Adjustable &s, Item item) {
     case Item::NightStart: return static_cast<int16_t>(s.nightStartMinute);
     case Item::NightEnd: return static_cast<int16_t>(s.nightEndMinute);
     case Item::Unit: return static_cast<int16_t>(s.unit);
-    case Item::DexcomRegion: return static_cast<int16_t>(s.dexcomRegion);
     case Item::TimeZone: {
       const std::vector<TimeZone::Common> &zones = TimeZone::common();
       for (size_t i = 0; i < zones.size(); ++i) {
@@ -263,7 +258,7 @@ std::vector<ConfigMenu::Button> ConfigMenu::rows() const {
         row(Action::OpenGroup).group = group;
       }
       row(Action::OpenSetup);
-      row(Action::OpenGroup).group = Group::RegionTime;
+      row(Action::OpenGroup).group = Group::Time;
       row(Action::OpenWifi);
       row(Action::Reset);
       break;

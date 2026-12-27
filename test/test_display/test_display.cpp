@@ -1097,7 +1097,6 @@ void test_menu_values() {
   assertText("0|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Upright)));
   assertText("180|", text(Item::Rotation, static_cast<int>(Settings::Rotation::UpsideDown)));
   assertText("mmol/L|", text(Item::Unit, static_cast<int>(GlucoseUnit::MmolL)));
-  assertText("Outside US|", text(Item::DexcomRegion, static_cast<int>(Settings::Region::OUS)));
   assertText("Auto|", text(Item::TimeZone, 0));
   assertText("London|", text(Item::TimeZone, 1));
   assertText("Custom|", text(Item::TimeZone, ConfigMenu::OTHER_TIME_ZONE));

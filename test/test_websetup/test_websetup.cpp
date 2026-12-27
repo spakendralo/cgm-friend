@@ -375,21 +375,21 @@ void test_page_offers_to_forget_only_added_networks() {
 }
 
 void test_time_zone_forms() {
-  const std::string form = "token=tok3n&action=store&group=region&dexcom_region=us&timezone=auto&timezone_typed=";
+  const std::string form = "token=tok3n&action=store&group=time&dexcom_region=us&timezone=auto&timezone_typed=";
   Command c = parseCommand(form, TOKEN);
-  TEST_ASSERT_TRUE(c.group == Settings::Group::RegionTime);
-  TEST_ASSERT_EQUAL_STRING("auto", c.fields[1].value.c_str());
+  TEST_ASSERT_TRUE(c.group == Settings::Group::Time);
+  TEST_ASSERT_EQUAL(1, c.fields.size());  // the region is only in the settings file
+  TEST_ASSERT_EQUAL_STRING("auto", c.fields[0].value.c_str());
   c = parseCommand(form + "%3C%2B03%3E-3", TOKEN);  // a typed one counts
-  TEST_ASSERT_EQUAL_STRING("<+03>-3", c.fields[1].value.c_str());
+  TEST_ASSERT_EQUAL_STRING("<+03>-3", c.fields[0].value.c_str());
   Flow flow = openFlow();
   flow.command(1000, c);
   assertAction(Action::Store, flow);
-  TEST_ASSERT_TRUE(flow.values().dexcomRegion == Settings::Region::US);
   flow.setActive(flow.values());
   flow.stored(1100, true);
   const std::string page = renderPage(flow, {}, TOKEN, 1);
   TEST_ASSERT_TRUE(contains(page, "<option value='&lt;+03&gt;-3' selected>"));
-  TEST_ASSERT_TRUE(contains(page, "<option value=us selected>"));
+  TEST_ASSERT_FALSE(contains(page, "dexcom_region"));
 }
 
 void test_a_changed_unit_converts_on_the_page() {

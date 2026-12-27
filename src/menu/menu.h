@@ -25,7 +25,7 @@ class ConfigMenu {
     RemindersOn, HighReminder, LowReminder, ReminderVolume,
     Brightness, Rotation,
     NightStart, NightEnd, IdleOff,
-    Unit, DexcomRegion, TimeZone,
+    Unit, TimeZone,
   };
 
   // The value of Item::TimeZone is 0 for `auto`, the number of a common zone counted from 1, or this for another one.

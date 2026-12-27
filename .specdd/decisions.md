@@ -197,3 +197,19 @@ volume, also when reminders are switched off.
 - Play no preview.
 
 **Reason:** Not given
+
+## DEC-0014: Keep the Dexcom region on the microSD card only
+
+- **Date:** 2026-12-27 18:59
+- **Decided by:** spake
+- **Written in:** [dexcom-friend.sdd](../dexcom-friend.sdd), Must: "Every setting can be changed"; [src/settings/settings.sdd](../src/settings/settings.sdd), Must not: "Store the Dexcom username"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), DEC-20 and FR-24
+- **Replaces:** DEC-0009
+
+**Decision:** The Dexcom region (US, outside US or Japan) can only be set in the settings file on the microSD card, not in the menu or
+on the phone page. The Dexcom username, password and region are now the only exceptions to DEC-0008. The rest of DEC-0009 stays: the
+username and password are not stored in the chip, and the card with a valid settings file stays required.
+
+**Alternatives:**
+- Keep the region changeable in all three places, as before.
+
+**Reason:** Not given

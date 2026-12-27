@@ -28,9 +28,9 @@ struct Settings {
   };
 
   // The settings the owner can also change on the device, in groups that are stored separately.
-  enum class Group { Thresholds, Reminders, Display, NightIdle, RegionTime };
+  enum class Group { Thresholds, Reminders, Display, NightIdle, Time };
   static constexpr Group GROUPS[] = {Group::Thresholds, Group::Reminders, Group::Display, Group::NightIdle,
-                                     Group::RegionTime};
+                                     Group::Time};
 
   // See the fields of the same names below.
   struct Adjustable {
@@ -45,7 +45,6 @@ struct Settings {
     uint16_t nightEndMinute;
     uint8_t idleOffHours;
     GlucoseUnit unit;  // of the thresholds, with which it is stored
-    Region dexcomRegion;
     std::string timeZoneText;
   };
 

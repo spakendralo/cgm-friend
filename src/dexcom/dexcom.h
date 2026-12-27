@@ -15,7 +15,7 @@ struct DexcomError {
     Server,          // Dexcom answered with an error it did not explain, or a 5xx
     BadResponse,     // the response did not have the expected format
     SessionExpired,  // the session must be renewed; handled inside the client
-    LoginRejected,   // wrong password, region or no follower; logins stop until restart or another region
+    LoginRejected,   // wrong password, region or no follower; logins stop until restart
     AccountLocked,   // too many failed logins; logins stop until restart
     NoReadings,      // no readings in the last 24 hours
   };
@@ -32,7 +32,7 @@ struct DexcomStatus {
   GlucoseHistory history;        // the readings of the last successful fetch, newest last
   DexcomError error;             // the last failure, or kind None after a successful request
   bool noNewerReading = false;   // the last request worked, but Dexcom had nothing newer than `reading`
-  bool loginStopped = false;     // a login was rejected; nothing more is sent until restart or another region
+  bool loginStopped = false;     // a login was rejected; nothing more is sent until restart
   uint32_t updates = 0;          // increases with every published change
 };
 
@@ -96,9 +96,6 @@ class DexcomShareClient {
   // Starts the background task. Requests begin once the clock has been set.
   void begin(const Settings &settings);
 
-  // Logs in to another region at once, also after a rejected login. After begin().
-  void setRegion(Settings::Region region) { wantedRegion_ = dexcom::regionFrom(region); }
-
   // Call from the main loop. Copies the task's newest status; returns true when it changed. Never blocks for long.
   bool poll();
 
@@ -135,7 +132,6 @@ class DexcomShareClient {
   std::atomic<bool> started_{false};
   std::atomic<uint32_t> heartbeatMs_{0};
   std::atomic<bool> hangRequested_{false};
-  std::atomic<DexcomRegion> wantedRegion_{DexcomRegion::OUS};  // `region_` belongs to the task
 
   SemaphoreHandle_t lock_ = nullptr;
   DexcomStatus shared_;    // written by the task, under lock_
