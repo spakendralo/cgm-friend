@@ -2,7 +2,8 @@ Spec: Device Settings
 
 Purpose:
   Read the device settings from a text file on the microSD card, so the owner can change them without re-flashing.
-  Keep settings changed on the device in the chip's non-volatile storage (NVS), where they override the file.
+  Keep settings changed on the device in the chip's non-volatile storage (NVS), where they override the file, and
+    Wi-Fi networks added on the device, which are used together with those of the file.
 
 Owns:
   ./settings.h
@@ -45,8 +46,8 @@ Must:
     upside down.
   `high_reminder_minutes` and `low_reminder_minutes` are whole numbers of minutes from `0` to `300`. `0` turns that
     reminder off.
-  `wifi_ssid`, `wifi_password`, `dexcom_username` and `dexcom_password` are required. The other keys fall back to the defaults below
-    when missing.
+  `dexcom_username` and `dexcom_password` are required. All Wi-Fi keys are optional. The other keys fall back to the
+    defaults below when missing.
   Thresholds must lie within Dexcom's reporting range: 40 to 400 mg/dL, or 2,2 to 22,2 mmol/L. Otherwise they are
     reported as invalid, which also catches a threshold written in the wrong unit, such as `70` with `unit=mmol`.
   With no card, an unreadable card or no settings file, the screen explains how to create the file and shows the
@@ -62,16 +63,21 @@ Must:
     same unit. Otherwise the file wins for that group and its record is cleared; the other groups are not affected. File
     values are compared after defaults are filled in.
   Without a valid settings file, stored settings are neither used nor cleared.
-  Clearing removes the records of all groups at once.
+  Clearing removes the records of all groups and the added Wi-Fi networks at once.
+  Up to 5 Wi-Fi networks added on the device are stored with their passwords as one record with a format version, apart
+    from the groups. An edit of the settings file does not affect them. A damaged record counts as no networks.
+  An added network has a different name than the other added ones: adding a name again replaces its password.
+  The networks in use are those of the file in their order, then the added ones. For a name in both, there is one entry,
+    with the added password.
   Storing and clearing report whether they succeeded.
   Parsing and validation of the file text, and the check of stored groups against the file, build and run on the
-    host, without Arduino, SD card or NVS code.
+    host, without Arduino, SD card or NVS code. So do the record of added networks and joining them with the file's.
 
 Must not:
   Write to, change or delete the settings file.
   Treat `#` inside a value as a comment, because passwords may contain it.
   Show the value of a password key, on the screen or in serial output, including in error messages.
-  Store passwords or usernames in NVS.
+  Store the Dexcom username or password in NVS.
 
 Depends on:
   @GlucoseUnit
@@ -86,6 +92,11 @@ Exposes:
   @Settings.applyStored
   @Settings.store
   @Settings.clearStored
+  @Settings.loadAddedNetworks
+  @Settings.storeAddedNetworks
+  @Settings.withNetwork
+  @Settings.withoutNetwork
+  @Settings.joinedNetworks
 
 Tasks:
   [x] #1 Read and validate the settings file.
@@ -97,6 +108,7 @@ Tasks:
   [x] #7 Read the optional `high_reminder_minutes` and `low_reminder_minutes` keys.
   [x] #8 Store thresholds in NVS, apply them at startup and clear them.
   [x] #9 Store reminders, brightness and rotation, and night hours and the idle timeout in NVS as groups of their own.
+  [x] #10 Store Wi-Fi networks added on the device, and make the Wi-Fi keys optional.
 
 Done when:
   The parsing and validation rules and the check of stored groups are covered by native tests that pass with `pio test -e native`.
@@ -122,6 +134,11 @@ Scenario: newer file edit wins for its group only
   Then the night hours and the idle timeout are those of the file
   And the stored thresholds are still in effect
 
+Scenario: network in the file and added on the device
+  Given the file has the networks `Home` and `Office`
+  And `Home` was added on the device with another password, and `Hotel` as well
+  Then the networks in use are `Home` with the added password, `Office` and `Hotel`
+
 Scenario: unit changed
   Given thresholds were stored in mg/dL
   When the device starts with a file that has `unit=mmol`
@@ -141,9 +158,10 @@ Example:
 
 Example: settings file
   # dexcom-friend settings
+  # optional: Wi-Fi networks can also be added on the device
   wifi_ssid=HomeNet
   wifi_password=secret
-  # optional: more networks, numbered 2 to 5
+  # more networks, numbered 2 to 5
   wifi_ssid_2=PhoneHotspot
   wifi_password_2=secret
   dexcom_username=jane_doe

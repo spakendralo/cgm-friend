@@ -11,6 +11,7 @@ Structure:
   ./settings: Settings file on the microSD card, and settings changed on the device
   ./menu: Logic of the on-device configuration menu
   ./wifi: Wi-Fi connection management and network time
+  ./wifisetup: Temporary access point and phone page that add Wi-Fi networks
   ./timezone: POSIX time zone strings and the UTC offset they give
   ./orientation: Motion sensor and the choice of screen rotation
   ./sound: Beeps on the speaker
@@ -33,6 +34,11 @@ Must:
   Settings saved or reset in the menu, which the display module reports, are first stored or cleared through @Settings
     and then given to the display and the orientation module, so they apply without a restart. The display is told when
     storing failed.
+  The networks in use are those of the settings file together with the ones added on the device. Networks saved or
+    forgotten through @WifiSetup or the menu are first stored through @Settings and then given to the Wi-Fi connection,
+    the setup page and the menu, so they apply without a restart. Whoever asked is told when storing failed.
+  Wi-Fi setup starts when the menu asks for it, and at startup when no network is known. It never starts otherwise.
+  After a minute offline, the connection problem on the glucose screen says that two fingers lead to the Wi-Fi setup.
   Typing `beep low` or `beep high` on the serial port plays that beep, so the speaker can be tested.
 
 Must not:

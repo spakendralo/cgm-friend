@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -49,8 +50,9 @@ struct Settings {
     std::string password;  // empty for an open network
   };
   static constexpr int MAX_WIFI_NETWORKS = 5;
+  static constexpr size_t MAX_ADDED_NETWORKS = 5;  // on the device, besides those of the file
 
-  // At least one when the settings are valid, in order of their number in the file (`wifi_ssid` is network 1).
+  // Those of the file, in order of their number (`wifi_ssid` is network 1). May be empty.
   std::vector<WifiNetwork> wifiNetworks;
   std::string dexcomUsername;
   std::string dexcomPassword;
@@ -94,6 +96,20 @@ struct Settings {
   static bool decodeStored(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit, const Adjustable &file,
                            Adjustable &values);
 
+  // Null when the name and password are valid, otherwise what is wrong with them.
+  static const char *ssidProblem(const std::string &ssid);
+  static const char *wifiPasswordProblem(const std::string &password);
+
+  // The added networks with one more, which replaces an added one of the same name, or without the one of a name.
+  static std::vector<WifiNetwork> withNetwork(std::vector<WifiNetwork> added, const WifiNetwork &network);
+  static std::vector<WifiNetwork> withoutNetwork(std::vector<WifiNetwork> added, const std::string &ssid);
+  // The networks in use: those of the file, then the added ones. For a name in both, the added password counts.
+  static std::vector<WifiNetwork> joinedNetworks(std::vector<WifiNetwork> file, const std::vector<WifiNetwork> &added);
+
+  // The record of the added networks. Decoding a damaged record gives none and false.
+  static std::vector<uint8_t> encodeNetworks(const std::vector<WifiNetwork> &added);
+  static bool decodeNetworks(const std::vector<uint8_t> &record, std::vector<WifiNetwork> &added);
+
   // Parses and validates the text of a settings file. Builds on the host, for tests.
   static SettingsResult parse(const std::string &text);
 
@@ -110,8 +126,12 @@ struct Settings {
 
   // Both return whether they succeeded. `file` are the values of the settings file.
   static bool store(Group group, GlucoseUnit unit, const Adjustable &values, const Adjustable &file);
-  // Clears all groups.
+  // Clears all groups and the added networks.
   static bool clearStored();
+
+  // The networks added on the device. Storing returns whether it succeeded.
+  static std::vector<WifiNetwork> loadAddedNetworks();
+  static bool storeAddedNetworks(const std::vector<WifiNetwork> &added);
 #endif
 };
 

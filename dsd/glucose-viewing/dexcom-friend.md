@@ -104,9 +104,10 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd
     - **Verified by:** `AC-12`
 
-- **FR-11 - MUST:** The owner can configure up to 5 Wi-Fi networks, for example home and a phone hotspot. The
-  device joins one that is in range and moves to another when its network is lost or rejects the password.
-    - **Source:** owner decision, 2026-12-26 (GitHub issue #12; up to 5 numbered networks)
+- **FR-11 - MUST:** The owner can configure up to 5 Wi-Fi networks in the settings file, for example home and a phone
+  hotspot, and add up to 5 more on the device (`FR-20`). The device joins one that is in range and moves to another when
+  its network is lost or rejects the password.
+    - **Source:** owner decision, 2026-12-26 (GitHub issue #12; up to 5 numbered networks); ISSUE-23
     - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/wifi/wifi.sdd
     - **Verified by:** `AC-13`
 
@@ -198,15 +199,45 @@ below describes the target state.
     - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd, SpecDD /src/src.sdd
     - **Verified by:** `AC-21`
 
+- **FR-20 - MUST:** The owner can add Wi-Fi networks without the microSD card, on a page that a phone opens over a
+  temporary access point of the device (`DEC-21`). The page also lists the known networks by name and forgets added
+  ones. A network is saved after the device has joined it, or untested when the owner chooses that after a failed test,
+  for a network that is not in range. The result of the test is shown on the page and on the screen.
+    - **Source:** ISSUE-23; owner decision, 2026-12-27 (phone web page)
+    - **Realized by:** SpecDD /src/wifisetup/wifisetup.sdd, SpecDD /src/wifi/wifi.sdd, SpecDD /src/display/display.sdd
+    - **Verified by:** `AC-23`
+
+- **FR-21 - MUST:** Setup is started from `Wi-Fi` in the configuration menu (`FR-18`), which also lists the known networks
+  and forgets added ones. When the device has been offline for a minute, the status text points there. The access point
+  never opens by itself, except at startup when no network is known at all. It closes with the `Close` button, shortly
+  after a successful test, and after 10 minutes without use.
+    - **Source:** ISSUE-23; owner decision, 2026-12-27 (menu with a hint when offline); ASSUMPTION: the time limits,
+      proposed by Claude
+    - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/wifisetup/wifisetup.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-23`, `AC-24`
+
+- **FR-22 - MUST:** Added networks survive a restart and are used together with those of the settings file. For a name in
+  both, the added password is used. They stay until the owner forgets them one by one or all at once with `Reset`
+  (`FR-19`), whose confirmation names them. An edit of the file does not remove them. The Wi-Fi keys of the file are
+  optional.
+    - **Source:** ISSUE-23; owner decisions, 2026-12-27 (stored in the chip, optional keys, `Reset` forgets them);
+      ASSUMPTION: precedence, proposed by Claude
+    - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-24`, `AC-25`
+
 ## Quality Requirements
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
     - **Source:** owner confirmation, 2026-12-25 (the device is always on; endurance proven by a 7-day test)
     - **Realized by:** SpecDD /dexcom-friend.sdd
     - **Verified by:** `AC-8`
-- **NFR-2 - MUST:** Passwords never appear in source code, version control, serial output or on the screen.
-    - **Source:** owner confirmation, 2026-12-25 (the publisher account gives access to health data)
-    - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/settings/settings.sdd
+- **NFR-2 - MUST:** Passwords never appear in source code, version control, serial output, on the screen or on the setup
+  page. The one exception is the random password of the temporary access point, which the screen shows while setup is
+  open (`DEC-21`).
+    - **Source:** owner confirmation, 2026-12-25 (the publisher account gives access to health data); owner decision,
+      2026-12-27 (access point password on the screen)
+    - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/settings/settings.sdd,
+      SpecDD /src/wifisetup/wifisetup.sdd
     - **Verified by:** `AC-9`
 
 ## Architecture
@@ -221,8 +252,9 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **glucose:** defines a reading, its trend, units and age. It depends on no other part.
 - **dexcom:** logs in, fetches readings and reports failures.
 - **wifi:** keeps the network connection up and reports its state.
+- **wifisetup:** runs the temporary access point and the setup page, and has wifi test new networks. Main stores them.
 - **settings:** reads the configuration file from the microSD card, reports problems with it, and stores settings
-  changed on the device.
+  changed and Wi-Fi networks added on the device.
 - **menu:** decides what the configuration menu shows and what a touch in it does. The display draws it; main stores
   the changes.
 - **display:** draws readings and status messages and handles touch. It never fetches data itself.
@@ -276,14 +308,14 @@ over NTP (`DEC-7`).
       board. Touch needs a separate library (`DEC-8`).
     - **Source:** current configuration in `platformio.ini`
 - **DEC-6 - Keep settings on a microSD card**
-    - **Decision:** All settings, including passwords, are kept on the microSD card in the device. The settings changed
-      in the on-device menu (`FR-18`) are the only exception (`DEC-19`).
+    - **Decision:** All settings, including passwords, are kept on the microSD card in the device. The exceptions are
+      the settings changed in the on-device menu (`FR-18`, `DEC-19`) and added Wi-Fi networks (`FR-20`, `DEC-22`).
     - **Alternatives:** The chip's internal non-volatile storage needs no card, but can only be edited through the
       device. A split keeps passwords inside and everything else on the card.
     - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
       card can read the Wi-Fi and Dexcom passwords, which are stored unencrypted.
     - **Format:** a read-only `key=value` text file, `/dexcom-friend.cfg`, edited on a computer. Details are in SpecDD /src/settings/settings.sdd.
-    - **Source:** owner decision, 2026-12-25; ISSUE-20 and ISSUE-22 (settings changed on the device)
+    - **Source:** owner decision, 2026-12-25; ISSUE-20, ISSUE-22 and ISSUE-23 (settings changed on the device)
 - **DEC-7 - Get the time over NTP from `pool.ntp.org`**
     - **Context:** A reading's age is the current time minus the reading's timestamp. The ESP32 has no battery-backed
       clock, so it must get the time after every power-up.
@@ -326,7 +358,7 @@ over NTP (`DEC-7`).
 
 - **DEC-11 - Choose among several Wi-Fi networks by scanning**
     - **Decision:** The settings file lists up to 5 networks: `wifi_ssid` / `wifi_password` as network 1 and
-      `wifi_ssid_N` / `wifi_password_N` for N from 2 to 5, with gaps allowed. Each connection attempt scans without
+      `wifi_ssid_N` / `wifi_password_N` for N from 2 to 5, with gaps allowed. Added networks (`FR-20`) follow them. Each connection attempt scans without
       blocking and joins the strongest configured network, skipping the one the previous attempt used when another is
       visible. When the scan sees none of them, for example hidden networks, the networks are tried in listed order. A
       new attempt starts at least every 30 seconds while disconnected. Once connected, the device stays on that network.
@@ -444,18 +476,43 @@ over NTP (`DEC-7`).
       edit of the file would seem to have no effect; one record for all settings, which any edit of the file would drop;
       one record per setting, which could combine thresholds or night hours into an invalid set.
     - **Consequences:** Editing one setting in the file drops the saved ones of its group, for example all four
-      thresholds. The other groups are kept. No password is stored in the chip by this.
+      thresholds. The other groups are kept.
     - **Source:** ISSUE-20; ISSUE-22; owner decision, 2026-12-26 (a newer edit of the file wins); ASSUMPTION: one record
       per group, proposed by Claude
 
-- **DEC-20 - Keep the unit, the region, the time zone and all credentials out of the menu**
+- **DEC-20 - Keep the unit, the region, the time zone and the Dexcom credentials out of the menu**
     - **Context:** ISSUE-22 extends the menu to the settings beyond the thresholds.
     - **Decision:** These stay in the settings file only.
     - **Alternatives:** Changing the unit on the device, which would have to convert and round the thresholds or replace
       them by defaults.
     - **Consequences:** Changing them needs a computer and a restart. They are rarely changed after setup, text is
-      impractical to enter on the 1.8" screen, and passwords must not be stored in the chip.
+      impractical to enter on the 1.8" screen, and the Dexcom password must not be stored in the chip.
     - **Source:** ISSUE-22; owner decision, 2026-12-27 (unit)
+
+- **DEC-21 - Set up Wi-Fi on a phone page over a temporary access point**
+    - **Context:** `FR-20`. A password has to be typed somewhere, and the setup channel carries it.
+    - **Decision:** The device opens a WPA2 access point with a new random name suffix and password each time and shows
+      them as a QR code and as text. Its DNS server and redirects make the phone open the page by itself; the address
+      `http://10.77.7.1` is shown as well. Only clients of the access point can reach the page. The page uses ESP-IDF's
+      HTTP server, which runs in its own task. While setup is open the device makes no connection attempts of its own,
+      because the radio has one channel and each attempt would drop the phone.
+    - **Alternatives:** An on-screen keyboard, with keys about 3 mm wide; Bluetooth with Improv, which Safari on the iPhone
+      does not support; the Arduino core's `WebServer`, which can block the main loop for several seconds; the usual
+      address `192.168.4.1`, which collides with home networks such as those of eero routers.
+    - **Consequences:** The page is plain HTTP inside the encrypted Wi-Fi link, and whoever sees the screen can join.
+      The phone may drop off briefly during a test, so the screen shows the result too. After a failed test the device
+      stays offline until setup closes. Networks with a browser login of their own cannot be used.
+    - **Source:** ISSUE-23; owner decision, 2026-12-27 (phone page); ASSUMPTION: the details, proposed by Claude
+
+- **DEC-22 - Keep added Wi-Fi networks in the chip's non-volatile storage**
+    - **Context:** `FR-22`. Until now no password was stored in the chip, and the settings file is read-only (`DEC-19`).
+    - **Decision:** Added networks with their passwords are written to NVS as one record, apart from the menu's settings.
+      The Dexcom credentials stay on the microSD card only.
+    - **Alternatives:** A second file on the microSD card, where a power loss during a write could damage the file system
+      that also holds the settings file.
+    - **Consequences:** The Wi-Fi passwords are unencrypted in the chip, as they are on the card. They stay in the device
+      when the card is removed, so the owner should forget them before giving the device away.
+    - **Source:** ISSUE-23; owner decision, 2026-12-27
 
 ## SpecDD Realization
 
@@ -464,7 +521,9 @@ over NTP (`DEC-7`).
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
 - `SpecDD /src/wifi/wifi.sdd`: network choice, connection and reconnection.
-- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card and settings stored on the device.
+- `SpecDD /src/wifisetup/wifisetup.sdd`: the temporary access point and the setup page.
+- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card, and settings and Wi-Fi networks stored on
+  the device.
 - `SpecDD /src/menu/menu.sdd`: pages and buttons of the configuration menu.
 - `SpecDD /src/timezone/timezone.sdd`: POSIX TZ strings and the UTC offset they give.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
@@ -522,6 +581,13 @@ over NTP (`DEC-7`).
 - **AC-22:** While the reminder of `AC-18` is shown and beeping, switching reminders off in the menu ends the reminder
   and the beeps, and switching them on again brings it back with the same limit. Saving another rotation turns the
   picture at once, and saving another brightness changes the screen at once.
+- **AC-23:** On an iPhone and an Android phone, scanning the QR code joins the access point and the setup page opens by
+  itself or at the shown address. A wrong password is reported on the screen and nothing is saved. With the right one
+  the device reports the connection, the access point closes by itself and readings go on.
+- **AC-24:** With the Wi-Fi out of reach for over a minute, the status text points to the menu. An added network is still
+  used after a power cycle, and is gone after it is forgotten in the menu. `Reset` names the added networks and forgets
+  all of them, while those of the settings file are still used.
+- **AC-25:** With a settings file without Wi-Fi keys and no added network, the device opens setup at startup.
 
 ## Risks
 
@@ -532,6 +598,8 @@ over NTP (`DEC-7`).
 - **Repeated failed logins could lock the wearer's account.** The client must wait between attempts.
 - **The microSD card holds the passwords unencrypted.** A lost or borrowed card exposes the wearer's Dexcom account and
   the Wi-Fi password.
+- **The chip holds the passwords of added Wi-Fi networks unencrypted.** Someone with the device and a USB cable can read
+  them out.
 
 ## Open Issues
 
