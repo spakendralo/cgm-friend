@@ -67,7 +67,7 @@ Handles:
 Tasks:
   [x] #1 Confirm current endpoints, application ID and response format against pydexcom.
   [x] #2 Implement login and fetch of the latest reading.
-  [ ] #3 Implement re-login and retry with increasing delays.
+  [x] #3 Implement re-login and retry with increasing delays.
   [ ] #4 Check the expired session scenario on the board, once a real session has expired.
   [x] #5 Fetch the newest 36 readings and expose them as @GlucoseHistory.
   [x] #6 Fetch the newest 72 readings, enough for the 6-hour graph.
