@@ -10,7 +10,7 @@ the two differ, the spec is the active contract and the log is history.
 
 ## Log File
 
-- The log is `decisions.md` at the content root, unless `.specdd/bootstrap.project.md` names another path.
+- The log is `.specdd/decisions.md`, unless `.specdd/bootstrap.project.md` names another path.
 - If the file does not exist, create it with the heading `# Decision Log` when logging the first decision.
 - This plugin authorizes agents to create the log file and append entries to it. Apart from saving the
   Operator name (see below), it grants no other edit permission. It does not change `.sdd` syntax.
@@ -62,7 +62,8 @@ decision changes a spec, update the spec first, within normal SpecDD authority, 
 - **Decision:** the full decision as it stands now, understandable without opening the spec. Do not write only "see
   spec". Include exact values and limits, but never passwords or other secrets.
 - **Written in:** a link to each spec or design document that holds the decision, followed by the section and, where it
-  helps, the first words of the entry. Do not use line numbers, because they change. Write `Not in a spec` if there is
+  helps, the first words of the entry. Show the path from the content root as the link text, and make the link target
+  relative to the log file, for example `[src/wifi/wifi.sdd](../src/wifi/wifi.sdd)`. Do not use line numbers, because they change. Write `Not in a spec` if there is
   none.
 - **Alternatives:** the other options that were actually considered, including options the agent proposed and the
   Operator did not choose. Write `None recorded` if there were none. Do not invent alternatives afterwards.
@@ -79,7 +80,7 @@ Missing alternatives or a missing reason never block logging, and the agent does
 
 - **Date:** <YYYY-MM-DD HH:MM>
 - **Decided by:** <name>
-- **Written in:** [<path>](<path>), <section>: "<first words of the entry>"
+- **Written in:** [<path>](<relative path>), <section>: "<first words of the entry>"
 - **Replaces:** <DEC-NNNN>
 
 **Decision:** <full text of the decision as taken>
