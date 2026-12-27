@@ -126,6 +126,11 @@ Must:
   The other settings in the menu are shown as `On` or `Off`, minutes such as `120 min`, hours such as `6 h`, local times
     such as `22:00`, `High`, `Medium` or `Low`, and `Auto`, `0` or `180`. A limit or idle timeout of `0` is shown as
     `Off`. On a page of choices, the active one is highlighted.
+  Network names in the menu that are too long for their row end with `...`. Characters the font does not have are shown
+    as `?`.
+  The setup page of the menu shows the state of Wi-Fi setup it was last given: a QR code that joins the access point, with
+    the access point's name and password and the page's address as text below it, or a title with a message, such as the
+    result of a test. The QR code is dark on white with a white margin of 4 modules.
   While the menu is open, new readings and reminders do not replace it. Reminder sounds are still reported. When the
     menu closes, the glucose screen is drawn at once with the current state.
   New settings given to @GlucoseScreen.setAdjustable apply at once, without changing the graph window.
@@ -172,6 +177,7 @@ Depends on:
   @Arduino_CO5300
   @TouchDrvCST
   @U8g2 fonts, drawn through @Arduino_GFX
+  @esp_qrcode_generate
 
 Exposes:
   @GlucoseScreen.showReading
@@ -181,6 +187,9 @@ Exposes:
   @GlucoseScreen.takeMenuRequest
   @GlucoseScreen.setAdjustable
   @GlucoseScreen.menuRequestFailed
+  @GlucoseScreen.setWifiNetworks
+  @GlucoseScreen.showWifiSetup
+  @GlucoseScreen.endWifiSetup
 
 Tasks:
   [x] #1 Lay out the main glucose screen.
@@ -207,6 +216,8 @@ Tasks:
   [x] #21 Draw the grouped menu, and apply every setting changed in it at once.
   [x] #22 Check on the board that each setting changed in the menu applies at once and survives a restart, also a
     rotation changed from a fixed one to `auto`.
+  [x] #23 Draw the Wi-Fi pages of the menu.
+  [ ] #24 Check on the board that phones read the QR code at every brightness.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry

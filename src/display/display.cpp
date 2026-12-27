@@ -31,6 +31,19 @@ std::string formatValue(int16_t value, GlucoseUnit unit) {
   return std::to_string(value);
 }
 
+std::string printableName(const std::string &ssid) {
+  std::string text;
+  for (char c : ssid) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (byte >= 0x20 && byte < 0x7F) {
+      text += c;
+    } else if ((byte & 0xC0) != 0x80) {  // not a further byte of a UTF-8 character
+      text += '?';
+    }
+  }
+  return text;
+}
+
 std::string formatAge(int64_t ageMs) {
   const int64_t minutes = ageMs / 60000;
   if (minutes < 1) {
@@ -512,6 +525,7 @@ ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset 
 #include <Arduino_GFX_Library.h>
 #include <TouchDrvCST.hpp>
 #include <Wire.h>
+#include <qrcode.h>
 
 #include <algorithm>
 #include <cctype>
@@ -600,6 +614,11 @@ constexpr int16_t MENU_VALUE_BASELINE = 164;
 constexpr int16_t MENU_UNIT_BASELINE = 192;
 constexpr int16_t MENU_MESSAGE_BASELINE = 348;  // between the content and the bottom buttons
 constexpr int16_t MENU_TEXT_X = 28;
+constexpr int16_t LIST_TITLE_BASELINE = 31;     // above the lists of five rows
+constexpr int16_t QR_TOP = 42;
+constexpr int16_t QR_SIZE = 260;                // at most, with the margin
+constexpr int16_t QR_MARGIN = 4;                // modules
+constexpr int16_t SETUP_TEXT_BASELINE = 324;
 constexpr int16_t MENU_SIGN = 40;               // the size of the minus and plus signs
 
 constexpr uint16_t COLOR_BLACK = RGB565_BLACK;
@@ -800,6 +819,31 @@ void GlucoseScreen::setAdjustable(const Settings::Adjustable &values) {
 void GlucoseScreen::menuRequestFailed() {
   menu_.requestFailed();
   showMenuOrReading();
+}
+
+void GlucoseScreen::setWifiNetworks(const std::vector<ConfigMenu::Network> &networks) {
+  menu_.setNetworks(networks);
+  if (menu_.isOpen()) {
+    drawMenu();
+  }
+}
+
+void GlucoseScreen::showWifiSetup(const WifiSetupView &view, bool open) {
+  wifiSetup_ = view;
+  if (open) {
+    menu_.openSetup(millis());
+  }
+  if (menu_.page() == ConfigMenu::Page::WifiSetup) {
+    drawMenu();
+  }
+}
+
+void GlucoseScreen::endWifiSetup() {
+  wifiSetup_ = WifiSetupView();
+  if (menu_.page() == ConfigMenu::Page::WifiSetup) {
+    menu_.endSetup();
+    showMenuOrReading();
+  }
 }
 
 void GlucoseScreen::showMenuOrReading() {
@@ -1190,6 +1234,61 @@ std::vector<std::string> GlucoseScreen::limitedLines(const std::string &text, co
   return lines;
 }
 
+// Text that is wider than `maxWidth` ends with `...`.
+std::string GlucoseScreen::fitted(const std::string &text, const uint8_t *font, int16_t maxWidth) {
+  if (textWidth(text, font) <= maxWidth) {
+    return text;
+  }
+  std::string cut = text;
+  while (!cut.empty() && textWidth(cut + "...", font) > maxWidth) {
+    cut.pop_back();
+  }
+  return cut + "...";
+}
+
+namespace {
+
+Arduino_GFX *qrTarget = nullptr;  // the library's callback has no context pointer
+
+void drawQr(esp_qrcode_handle_t code) {
+  Arduino_GFX *gfx = qrTarget;
+  const int size = esp_qrcode_get_size(code);
+  const int module = QR_SIZE / (size + 2 * QR_MARGIN);
+  const int side = module * (size + 2 * QR_MARGIN);
+  const int left = (WIDTH - side) / 2;
+  gfx->fillRect(left, QR_TOP, side, side, COLOR_WHITE);
+  for (int y = 0; y < size; ++y) {
+    for (int x = 0; x < size; ++x) {
+      if (esp_qrcode_get_module(code, x, y)) {
+        gfx->fillRect(left + (x + QR_MARGIN) * module, QR_TOP + (y + QR_MARGIN) * module, module, module, COLOR_BLACK);
+      }
+    }
+  }
+}
+
+}  // namespace
+
+void GlucoseScreen::drawWifiSetup() {
+  const WifiSetupView &v = wifiSetup_;
+  if (v.qrText.empty()) {
+    const int16_t y = drawWrapped(v.title, FONT_LARGE, LINE_LARGE, 56, toneColor(v.tone)) + 10;
+    drawWrapped(display::printableName(v.message), FONT_MEDIUM, DETAIL_LINE + 4, y, COLOR_WHITE);
+    return;
+  }
+  drawCentered("Scan with a phone", FONT_LARGE, LIST_TITLE_BASELINE, COLOR_WHITE);
+  esp_qrcode_config_t config = ESP_QRCODE_CONFIG_DEFAULT();
+  qrTarget = canvas_;
+  config.display_func = drawQr;
+  if (esp_qrcode_generate(&config, v.qrText.c_str()) != ESP_OK) {
+    drawCentered("Join this Wi-Fi network:", FONT_MEDIUM, 180, COLOR_WHITE);
+  }
+  int16_t baseline = SETUP_TEXT_BASELINE;
+  for (const std::string &line : {"Wi-Fi: " + v.name, "Password: " + v.password, "Then open " + v.address}) {
+    drawCentered(line, FONT_SMALL, baseline, COLOR_MUTED);
+    baseline += LINE_SMALL;
+  }
+}
+
 void GlucoseScreen::drawMenu() {
   if (!ready_) {
     return;
@@ -1219,6 +1318,19 @@ void GlucoseScreen::drawMenu() {
   for (ConfigMenu::Group group : changed) {
     key += "|" + std::to_string(static_cast<int>(group));
   }
+  const bool forgets = confirm && menu_.hasAddedNetworks();
+  if (forgets) {
+    key += "|wifi";
+  }
+  if (page == Page::Wifi) {
+    for (const ConfigMenu::Button &b : buttons) {
+      key += "|" + (b.action == Action::OpenNetwork ? menu_.networks()[b.choice].ssid : std::string());
+    }
+  } else if (page == Page::WifiNetwork) {
+    key += "|" + menu_.network().ssid;
+  } else if (page == Page::WifiSetup) {
+    key += "|" + wifiSetup_.qrText + "|" + wifiSetup_.title + "|" + wifiSetup_.message;
+  }
   if (key == shownKey_) {
     return;
   }
@@ -1226,7 +1338,24 @@ void GlucoseScreen::drawMenu() {
   canvas_->fillScreen(COLOR_BLACK);
   switch (page) {
     case Page::Closed:
-    case Page::Top: drawCentered("Settings", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE); break;
+    case Page::Top: drawCentered("Settings", FONT_LARGE, LIST_TITLE_BASELINE, COLOR_WHITE); break;
+    case Page::Wifi:
+      drawCentered("Wi-Fi", FONT_LARGE, LIST_TITLE_BASELINE, COLOR_WHITE);
+      if (menu_.networks().empty()) {
+        drawCentered("No network yet", FONT_MEDIUM, 180, COLOR_MUTED);
+      }
+      break;
+    case Page::WifiNetwork: {
+      const ConfigMenu::Network &network = menu_.network();
+      drawCentered(network.fromFile ? "Wi-Fi network" : "Forget network?", FONT_LARGE, MENU_TITLE_BASELINE,
+                   COLOR_WHITE);
+      drawCentered(fitted(display::printableName(network.ssid), FONT_LARGE, WIDTH - 2 * MARGIN), FONT_LARGE, 144,
+                   COLOR_WHITE);
+      drawCentered(network.fromFile ? "Set in dexcom-friend.cfg" : "Added on this device", FONT_MEDIUM, 192,
+                   COLOR_MUTED);
+      break;
+    }
+    case Page::WifiSetup: drawWifiSetup(); break;
     case Page::Group:
       drawCentered(ConfigMenu::name(menu_.group()), FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
       break;
@@ -1246,18 +1375,21 @@ void GlucoseScreen::drawMenu() {
       break;
     case Page::ConfirmReset: {
       drawCentered("Reset settings?", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
-      drawCentered(changed.empty() ? "Nothing changed on the device" : "Back to dexcom-friend.cfg:", FONT_MEDIUM, 90,
+      drawCentered(changed.empty() && !forgets ? "Nothing changed on the device" : "Back to dexcom-friend.cfg:", FONT_MEDIUM, 90,
                    COLOR_MUTED);
-      int16_t baseline = 144;
+      int16_t baseline = 136;
       for (ConfigMenu::Group group : changed) {
         drawCentered(ConfigMenu::name(group), FONT_LARGE, baseline, COLOR_WHITE);
-        baseline += 48;
+        baseline += 42;
+      }
+      if (forgets) {
+        drawCentered("Added Wi-Fi networks", FONT_LARGE, baseline, COLOR_WHITE);
       }
       break;
     }
   }
   if (menu_.failed()) {
-    drawCentered(confirm ? "Could not reset" : "Could not save", FONT_MEDIUM, MENU_MESSAGE_BASELINE, COLOR_RED);
+    drawCentered(confirm ? "Could not reset" : page == Page::WifiNetwork ? "Could not forget" : "Could not save", FONT_MEDIUM, MENU_MESSAGE_BASELINE, COLOR_RED);
   }
 
   for (const ConfigMenu::Button &b : buttons) {
@@ -1294,6 +1426,13 @@ void GlucoseScreen::drawMenu() {
       case Action::Save: label = "Save"; break;
       case Action::Reset: label = "Reset"; break;
       case Action::Close: label = "Close"; break;
+      case Action::OpenWifi: label = "Wi-Fi"; break;
+      case Action::OpenNetwork:
+        label = fitted(display::printableName(menu_.networks()[b.choice].ssid), FONT_LARGE, b.width - 24);
+        break;
+      case Action::More: label = "More"; break;
+      case Action::Add: label = "Add"; break;
+      case Action::Forget: label = "Forget"; break;
       case Action::None: break;
     }
     if (!label.empty()) {

@@ -35,6 +35,9 @@ struct MenuValue {
 };
 MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit);
 
+// A network name as the fonts can show it: every character outside printable ASCII becomes one `?`.
+std::string printableName(const std::string &ssid);
+
 // `just now`, `3 min ago`, `2 h 5 min ago`.
 std::string formatAge(int64_t ageMs);
 
@@ -322,6 +325,18 @@ struct StatusLine {
   StatusTone tone = StatusTone::Normal;
 };
 
+// What the setup page of the menu shows about Wi-Fi setup.
+struct WifiSetupView {
+  // Joins the access point; with it, `name`, `password` and `address` are shown. Without it, `title` and `message`.
+  std::string qrText;
+  std::string name;
+  std::string password;
+  std::string address;
+  std::string title;
+  std::string message;
+  StatusTone tone = StatusTone::Normal;  // of the title
+};
+
 #ifdef ARDUINO
 
 class Arduino_Canvas;
@@ -344,6 +359,13 @@ class GlucoseScreen {
   // Applies changed settings at once. The rotation is set with setRotation().
   void setAdjustable(const Settings::Adjustable &values);
   void menuRequestFailed();
+
+  // The known networks for the menu, after applySettings(). Also answers the menu's request to forget one.
+  void setWifiNetworks(const std::vector<ConfigMenu::Network> &networks);
+  // The state of Wi-Fi setup, for the menu's setup page. Opens the menu at that page when `open` is set.
+  void showWifiSetup(const WifiSetupView &view, bool open = false);
+  // Setup has ended by itself.
+  void endWifiSetup();
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
@@ -373,6 +395,8 @@ class GlucoseScreen {
   void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
   void handleTouch(display::Touch t);
   void drawMenu();
+  void drawWifiSetup();
+  std::string fitted(const std::string &text, const uint8_t *font, int16_t maxWidth);
   void showMenuOrReading();
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
   // The width of the drawn pixels. `left`, when given, is how far they start right of the cursor.
@@ -386,6 +410,7 @@ class GlucoseScreen {
   bool wasPressed_ = false;
   bool twoFingers_ = false;  // a second finger was seen during the current touch
   ConfigMenu menu_;
+  WifiSetupView wifiSetup_;
   int16_t touchStartX_ = 0;  // where the current touch started
   int16_t touchStartY_ = 0;
   int16_t touchLastX_ = 0;  // where it was last seen

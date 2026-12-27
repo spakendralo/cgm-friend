@@ -1095,6 +1095,11 @@ void test_menu_values() {
   assertText("180|", text(Item::Rotation, static_cast<int>(Settings::Rotation::UpsideDown)));
 }
 
+void test_printable_name() {
+  TEST_ASSERT_EQUAL_STRING("Home Net #1", display::printableName("Home Net #1").c_str());
+  TEST_ASSERT_EQUAL_STRING("Caf? ?", display::printableName("Caf\xC3\xA9 \xF0\x9F\x98\x80").c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -1169,5 +1174,6 @@ int main() {
   RUN_TEST(test_changed_limits_apply_and_keep_an_ignore);
   RUN_TEST(test_changed_idle_timeout_starts_the_count_again);
   RUN_TEST(test_menu_values);
+  RUN_TEST(test_printable_name);
   return UNITY_END();
 }

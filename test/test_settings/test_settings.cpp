@@ -196,7 +196,64 @@ void test_missing_required_keys() {
 void test_empty_file_reports_required_keys() {
   const SettingsResult r = Settings::parse("");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Invalid), static_cast<int>(r.status));
-  TEST_ASSERT_EQUAL(4, r.problems.size());
+  TEST_ASSERT_EQUAL(2, r.problems.size());
+  TEST_ASSERT_TRUE(hasProblem(r, "dexcom_username", "missing"));
+  TEST_ASSERT_TRUE(hasProblem(r, "dexcom_password", "missing"));
+}
+
+void test_wifi_keys_are_optional() {
+  const SettingsResult r = Settings::parse("dexcom_username=jane_doe\ndexcom_password=dex-secret\n");
+  TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
+  TEST_ASSERT_TRUE(r.settings.wifiNetworks.empty());
+  const SettingsResult half = Settings::parse("dexcom_username=j\ndexcom_password=d\nwifi_password=lonely-secret\n");
+  TEST_ASSERT_TRUE(hasProblem(half, "wifi_ssid", "missing"));
+}
+
+// Scenario: network in the file and added on the device
+void test_joined_networks() {
+  const std::vector<Settings::WifiNetwork> file = {{"Home", "old-secret"}, {"Office", "office-secret"}};
+  const auto added = Settings::withNetwork({{"Home", "new-secret"}}, {"Hotel", ""});
+  const auto joined = Settings::joinedNetworks(file, added);
+  TEST_ASSERT_EQUAL(3, joined.size());
+  TEST_ASSERT_EQUAL_STRING("Home", joined[0].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("new-secret", joined[0].password.c_str());
+  TEST_ASSERT_EQUAL_STRING("Office", joined[1].ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("Hotel", joined[2].ssid.c_str());
+  const auto left = Settings::joinedNetworks(file, Settings::withoutNetwork(added, "Home"));
+  TEST_ASSERT_EQUAL_STRING("old-secret", left[0].password.c_str());
+}
+
+void test_adding_a_name_again_replaces_its_password() {
+  const auto added = Settings::withNetwork({{"Hotel", "first-secret"}, {"Phone", ""}}, {"Hotel", "second-secret"});
+  TEST_ASSERT_EQUAL(2, added.size());
+  TEST_ASSERT_EQUAL_STRING("second-secret", added[0].password.c_str());
+}
+
+void test_added_networks_record() {
+  std::vector<Settings::WifiNetwork> read;
+  TEST_ASSERT_TRUE(Settings::decodeNetworks(Settings::encodeNetworks({}), read));
+  TEST_ASSERT_TRUE(read.empty());
+  const std::vector<Settings::WifiNetwork> added = {
+      {std::string(32, 'x'), std::string(64, 'a')}, {"Caf\xC3\xA9 = #1", ""}, {"3", "12345678"}, {"4", ""}, {"5", ""}};
+  const auto record = Settings::encodeNetworks(added);
+  TEST_ASSERT_TRUE(Settings::decodeNetworks(record, read));
+  TEST_ASSERT_EQUAL(5, read.size());
+  for (size_t i = 0; i < added.size(); ++i) {
+    TEST_ASSERT_EQUAL_STRING(added[i].ssid.c_str(), read[i].ssid.c_str());
+    TEST_ASSERT_EQUAL_STRING(added[i].password.c_str(), read[i].password.c_str());
+  }
+  // Every shortened record, and one with a byte too many, is damaged.
+  for (size_t length = 0; length < record.size(); ++length) {
+    TEST_ASSERT_FALSE(Settings::decodeNetworks({record.begin(), record.begin() + length}, read));
+    TEST_ASSERT_TRUE(read.empty());
+  }
+  auto other = record;
+  other.push_back(0);
+  TEST_ASSERT_FALSE(Settings::decodeNetworks(other, read));
+  other = record;
+  other[0] = 2;  // another version
+  TEST_ASSERT_FALSE(Settings::decodeNetworks(other, read));
+  TEST_ASSERT_FALSE(Settings::decodeNetworks(Settings::encodeNetworks({{"Hotel", "short"}}), read));
 }
 
 void test_unknown_key() {
@@ -526,6 +583,10 @@ int main() {
   RUN_TEST(test_comments_blank_lines_crlf_and_bom);
   RUN_TEST(test_missing_required_keys);
   RUN_TEST(test_empty_file_reports_required_keys);
+  RUN_TEST(test_wifi_keys_are_optional);
+  RUN_TEST(test_joined_networks);
+  RUN_TEST(test_adding_a_name_again_replaces_its_password);
+  RUN_TEST(test_added_networks_record);
   RUN_TEST(test_unknown_key);
   RUN_TEST(test_duplicate_key);
   RUN_TEST(test_line_without_equals_is_reported_by_number_without_text);

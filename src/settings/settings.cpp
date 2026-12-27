@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #ifdef ARDUINO
+#include <Arduino.h>
 #include <FS.h>
 #include <Preferences.h>
 #include <SD_MMC.h>
@@ -49,6 +50,9 @@ constexpr int MMOL_TENTHS_MAX = 222;
 // A record of a stored group: version, unit, then the stored and the file's values as little-endian 16-bit numbers.
 constexpr uint8_t STORED_VERSION = 1;
 constexpr size_t STORED_HEADER_BYTES = 2;
+
+// The record of added networks: version, count, then for each the name and the password, each after its length.
+constexpr uint8_t NETWORKS_VERSION = 1;
 
 constexpr size_t SSID_MAX = 32;
 constexpr size_t WIFI_PASSWORD_MIN = 8;
@@ -311,6 +315,86 @@ bool Settings::decodeStored(Group group, const std::vector<uint8_t> &record, Glu
   return true;
 }
 
+const char *Settings::ssidProblem(const std::string &ssid) {
+  return ssid.empty() || ssid.size() > SSID_MAX ? "must be 1 to 32 characters" : nullptr;
+}
+
+const char *Settings::wifiPasswordProblem(const std::string &password) {
+  const bool valid = password.empty() || (password.size() >= WIFI_PASSWORD_MIN && password.size() <= WIFI_PASSWORD_MAX);
+  return valid ? nullptr : "must be empty or 8 to 64 characters";
+}
+
+std::vector<Settings::WifiNetwork> Settings::withNetwork(std::vector<WifiNetwork> added, const WifiNetwork &network) {
+  for (WifiNetwork &n : added) {
+    if (n.ssid == network.ssid) {
+      n.password = network.password;
+      return added;
+    }
+  }
+  added.push_back(network);
+  return added;
+}
+
+std::vector<Settings::WifiNetwork> Settings::withoutNetwork(std::vector<WifiNetwork> added, const std::string &ssid) {
+  std::vector<WifiNetwork> left;
+  for (const WifiNetwork &n : added) {
+    if (n.ssid != ssid) {
+      left.push_back(n);
+    }
+  }
+  return left;
+}
+
+std::vector<Settings::WifiNetwork> Settings::joinedNetworks(std::vector<WifiNetwork> file,
+                                                            const std::vector<WifiNetwork> &added) {
+  for (const WifiNetwork &n : added) {
+    file = withNetwork(file, n);
+  }
+  return file;
+}
+
+std::vector<uint8_t> Settings::encodeNetworks(const std::vector<WifiNetwork> &added) {
+  std::vector<uint8_t> record = {NETWORKS_VERSION, static_cast<uint8_t>(added.size())};
+  for (const WifiNetwork &n : added) {
+    for (const std::string *text : {&n.ssid, &n.password}) {
+      record.push_back(static_cast<uint8_t>(text->size()));
+      record.insert(record.end(), text->begin(), text->end());
+    }
+  }
+  return record;
+}
+
+bool Settings::decodeNetworks(const std::vector<uint8_t> &record, std::vector<WifiNetwork> &added) {
+  added.clear();
+  if (record.size() < 2 || record[0] != NETWORKS_VERSION || record[1] > MAX_ADDED_NETWORKS) {
+    return false;
+  }
+  size_t pos = 2;
+  auto read = [&](std::string &text) {
+    if (pos >= record.size() || record[pos] > record.size() - pos - 1) {
+      return false;
+    }
+    const size_t length = record[pos];
+    text.assign(record.begin() + pos + 1, record.begin() + pos + 1 + length);
+    pos += 1 + length;
+    return true;
+  };
+  std::vector<WifiNetwork> networks;
+  for (int i = 0; i < record[1]; ++i) {
+    WifiNetwork n;
+    if (!read(n.ssid) || !read(n.password) || ssidProblem(n.ssid) != nullptr ||
+        wifiPasswordProblem(n.password) != nullptr) {
+      return false;
+    }
+    networks.push_back(n);
+  }
+  if (pos != record.size()) {
+    return false;
+  }
+  added = networks;
+  return true;
+}
+
 SettingsResult Settings::parse(const std::string &text) {
   SettingsResult result;
   auto problem = [&result](const std::string &where, const char *reason) {
@@ -369,7 +453,7 @@ SettingsResult Settings::parse(const std::string &text) {
   auto has = [&](const std::string &key) { return present[keyIndex(key)]; };
   auto value = [&](const std::string &key) -> const std::string & { return values[keyIndex(key)]; };
 
-  for (const char *key : {KEY_WIFI_SSID, KEY_WIFI_PASSWORD, KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD}) {
+  for (const char *key : {KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD}) {
     if (!has(key)) {
       problem(key, "missing");
     }
@@ -383,24 +467,17 @@ SettingsResult Settings::parse(const std::string &text) {
     if (!hasSsid && !hasPassword) {
       continue;
     }
-    // Network 1 is required, so its missing keys were reported above.
-    if (n > 1 && hasSsid != hasPassword) {
+    if (hasSsid != hasPassword) {
       problem(hasSsid ? passwordKey : ssidKey, "missing");
     }
     bool valid = hasSsid && hasPassword;
-    if (hasSsid) {
-      const size_t length = value(ssidKey).size();
-      if (length == 0 || length > SSID_MAX) {
-        valid = false;
-        problem(ssidKey, "must be 1 to 32 characters");
-      }
+    if (const char *wrong = hasSsid ? ssidProblem(value(ssidKey)) : nullptr) {
+      valid = false;
+      problem(ssidKey, wrong);
     }
-    if (hasPassword) {
-      const size_t length = value(passwordKey).size();
-      if (length != 0 && (length < WIFI_PASSWORD_MIN || length > WIFI_PASSWORD_MAX)) {
-        valid = false;
-        problem(passwordKey, "must be empty or 8 to 64 characters");
-      }
+    if (const char *wrong = hasPassword ? wifiPasswordProblem(value(passwordKey)) : nullptr) {
+      valid = false;
+      problem(passwordKey, wrong);
     }
     if (valid) {
       s.wifiNetworks.push_back({value(ssidKey), value(passwordKey)});
@@ -551,6 +628,9 @@ constexpr size_t SETTINGS_MAX_BYTES = 8 * 1024;
 
 // Holds only the stored groups, so clearing them clears it.
 constexpr char NVS_NAMESPACE[] = "dexcom-friend";
+// The added networks are not a group of the menu and have their own.
+constexpr char NVS_WIFI_NAMESPACE[] = "dexcom-wifi";
+constexpr char NVS_WIFI_KEY[] = "networks";
 
 // The NVS key of a group's record.
 const char *storedKey(Settings::Group group) {
@@ -623,8 +703,35 @@ bool Settings::store(Group group, GlucoseUnit unit, const Adjustable &values, co
 }
 
 bool Settings::clearStored() {
+  bool ok = true;
+  for (const char *name : {NVS_NAMESPACE, NVS_WIFI_NAMESPACE}) {
+    Preferences nvs;
+    ok = nvs.begin(name, false) && nvs.clear() && ok;
+  }
+  return ok;
+}
+
+std::vector<Settings::WifiNetwork> Settings::loadAddedNetworks() {
+  std::vector<WifiNetwork> added;
   Preferences nvs;
-  return nvs.begin(NVS_NAMESPACE, false) && nvs.clear();
+  if (!nvs.begin(NVS_WIFI_NAMESPACE, false) || !nvs.isKey(NVS_WIFI_KEY)) {
+    return added;
+  }
+  std::vector<uint8_t> record(nvs.getBytesLength(NVS_WIFI_KEY));
+  if (!record.empty()) {
+    record.resize(nvs.getBytes(NVS_WIFI_KEY, record.data(), record.size()));
+  }
+  if (!decodeNetworks(record, added)) {
+    Serial.println("Settings: the stored Wi-Fi networks are damaged and not used");
+  }
+  return added;
+}
+
+bool Settings::storeAddedNetworks(const std::vector<WifiNetwork> &added) {
+  Preferences nvs;
+  const std::vector<uint8_t> record = encodeNetworks(added);
+  return nvs.begin(NVS_WIFI_NAMESPACE, false) &&
+         nvs.putBytes(NVS_WIFI_KEY, record.data(), record.size()) == record.size();
 }
 
 #endif
