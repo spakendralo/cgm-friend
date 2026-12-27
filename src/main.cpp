@@ -12,8 +12,8 @@
 #include "orientation/orientation.h"
 #include "settings/settings.h"
 #include "sound/sound.h"
+#include "websetup/websetup.h"
 #include "wifi/wifi.h"
-#include "wifisetup/wifisetup.h"
 
 constexpr int PIN_I2C_SDA = 15;
 constexpr int PIN_I2C_SCL = 14;
@@ -37,13 +37,13 @@ GlucoseScreen screen;
 Orientation orientation;
 Sound sound;
 WifiConnection wifi;
-WifiSetup wifiSetup(wifi);
+WebSetup webSetup(wifi);
 DexcomShareClient dexcomClient;
 bool settingsOk = false;
 Settings dexcomSettings;  // kept until the clock is set and the client starts
 GlucoseUnit unit = GlucoseUnit::MgDl;
 Settings::Adjustable fileValues{};  // as the settings file gives them, before stored ones apply
-Settings::Rotation rotationSetting = Settings::Rotation::Auto;  // in effect
+Settings::Adjustable activeValues{};  // in effect
 std::vector<Settings::WifiNetwork> fileNetworks;   // from the settings file
 std::vector<Settings::WifiNetwork> addedNetworks;  // on the device
 bool dexcomStarted = false;
@@ -161,7 +161,7 @@ GlucoseScreenState screenState() {
   } else if (!wifi.isConnected()) {
     state.problem = wifiStatusText();
     if (wifi.isOffline()) {
-      state.problem += ". For Wi-Fi setup, touch with two fingers.";
+      state.problem += ". For phone setup, touch with two fingers.";
     }
   } else if (dexcom.error.kind != DexcomError::Kind::None) {
     state.problem = "Dexcom: " + dexcom.error.reason;
@@ -283,16 +283,13 @@ void applyStoredSettings(Settings &settings) {
   }
 }
 
-// The networks in use by name, for the menu and the setup page.
-template <typename T>
-std::vector<T> knownNetworks() {
-  std::vector<T> known;
+// The networks in use by name, for the setup page.
+std::vector<websetup::Known> knownNetworks() {
+  std::vector<websetup::Known> known;
   for (const Settings::WifiNetwork &n : Settings::joinedNetworks(fileNetworks, addedNetworks)) {
-    T entry;
-    entry.ssid = n.ssid;
     // A name that is in both counts as added: forgetting it brings back the file's password.
-    entry.fromFile = Settings::withoutNetwork(addedNetworks, n.ssid).size() == addedNetworks.size();
-    known.push_back(entry);
+    const bool added = Settings::withoutNetwork(addedNetworks, n.ssid).size() != addedNetworks.size();
+    known.push_back({n.ssid, !added});
   }
   return known;
 }
@@ -301,7 +298,7 @@ std::vector<T> knownNetworks() {
 void useAddedNetworks(const std::vector<Settings::WifiNetwork> &added) {
   addedNetworks = added;
   wifi.setNetworks(Settings::joinedNetworks(fileNetworks, addedNetworks));
-  screen.setWifiNetworks(knownNetworks<ConfigMenu::Network>());
+  screen.setHasAddedNetworks(!addedNetworks.empty());
 }
 
 // Stores the added networks and, when that worked, uses them.
@@ -314,11 +311,42 @@ bool changeAddedNetworks(const std::vector<Settings::WifiNetwork> &added) {
   return ok;
 }
 
-WifiSetupView wifiSetupView() {
-  using wifisetup::Phase;
-  const WifiSetup::View setup = wifiSetup.view();
-  WifiSetupView view;
-  view.title = "Wi-Fi setup";
+// Uses these settings, which are already stored.
+void useSettings(const Settings::Adjustable &values) {
+  if (values.rotation != activeValues.rotation) {
+    orientation.setRotation(values.rotation);
+    screen.setRotation(orientation.upsideDown());
+  }
+  activeValues = values;
+  screen.setAdjustable(values);
+}
+
+// Stores a changed group and, when that worked, applies it.
+bool changeSettings(Settings::Group group, const Settings::Adjustable &values) {
+  const bool ok = Settings::store(group, unit, values, fileValues);
+  Serial.printf("Settings: storing %s %s\n", groupName(group), ok ? "done" : "failed");
+  if (ok) {
+    useSettings(values);
+  }
+  return ok;
+}
+
+// Clears all stored settings and added networks and, when that worked, goes back to the settings file.
+bool resetSettings() {
+  const bool ok = Settings::clearStored();
+  Serial.printf("Settings: clearing all groups and added Wi-Fi networks %s\n", ok ? "done" : "failed");
+  if (ok) {
+    useAddedNetworks({});
+    useSettings(fileValues);
+  }
+  return ok;
+}
+
+WebSetupView webSetupView() {
+  using websetup::Phase;
+  const WebSetup::View setup = webSetup.view();
+  WebSetupView view;
+  view.title = "Phone setup";
   view.message = setup.message;
   view.tone = setup.problem ? StatusTone::Error : StatusTone::Normal;
   if (setup.phase == Phase::Starting) {
@@ -326,78 +354,66 @@ WifiSetupView wifiSetupView() {
   } else if (setup.message.empty()) {
     if (setup.phoneJoined) {
       view.title = "Phone connected";
-      view.message = std::string("The setup page should open on the phone. If not, open ") + wifisetup::PAGE_URL +
+      view.message = std::string("The setup page should open on the phone. If not, open ") + websetup::PAGE_URL +
                      " in its browser.";
     } else {
-      view.qrText = wifisetup::qrText(setup.name, setup.password);
+      view.qrText = websetup::qrText(setup.name, setup.password);
       view.name = setup.name;
       view.password = setup.password;
-      view.address = wifisetup::PAGE_URL;
+      view.address = websetup::PAGE_URL;
     }
   }
   return view;
 }
 
-void startWifiSetup(bool openPage) {
-  wifiSetup.start(knownNetworks<wifisetup::Known>());
-  screen.showWifiSetup(wifiSetupView(), openPage);
+void startWebSetup(bool openPage) {
+  webSetup.start(knownNetworks(), {unit, activeValues, fileValues});
+  screen.showWebSetup(webSetupView(), openPage);
 }
 
-// Runs Wi-Fi setup, stores what the owner added or forgot on the phone, and shows the state on the screen.
-void handleWifiSetup() {
-  if (!wifiSetup.isActive()) {
+// Runs web setup, stores what the owner changed on the phone, and shows the state on the screen.
+void handleWebSetup() {
+  if (!webSetup.isActive()) {
     return;
   }
-  wifiSetup.poll();
-  const WifiSetup::Request request = wifiSetup.takeRequest();
-  if (request.kind != WifiSetup::Request::Kind::None) {
-    const bool save = request.kind == WifiSetup::Request::Kind::Save;
-    const bool ok = changeAddedNetworks(save ? Settings::withNetwork(addedNetworks, request.network)
-                                             : Settings::withoutNetwork(addedNetworks, request.network.ssid));
-    wifiSetup.stored(ok, knownNetworks<wifisetup::Known>());
+  webSetup.poll();
+  const WebSetup::Request request = webSetup.takeRequest();
+  bool ok = false;
+  switch (request.kind) {
+    case WebSetup::Request::Kind::None: break;
+    case WebSetup::Request::Kind::Save:
+      ok = changeAddedNetworks(Settings::withNetwork(addedNetworks, request.network));
+      break;
+    case WebSetup::Request::Kind::Forget:
+      ok = changeAddedNetworks(Settings::withoutNetwork(addedNetworks, request.network.ssid));
+      break;
+    case WebSetup::Request::Kind::Store: ok = changeSettings(request.group, request.values); break;
+    case WebSetup::Request::Kind::Clear: ok = resetSettings(); break;
   }
-  if (wifiSetup.isActive()) {
-    screen.showWifiSetup(wifiSetupView());
+  if (request.kind != WebSetup::Request::Kind::None) {
+    webSetup.stored(ok, knownNetworks(), activeValues);
+  }
+  if (webSetup.isActive()) {
+    screen.showWebSetup(webSetupView());
   } else {
-    screen.endWifiSetup();
+    screen.endWebSetup();
   }
 }
 
-// Does what the owner asked for in the menu: stores or clears settings and applies them, forgets a Wi-Fi network, or
-// starts or stops Wi-Fi setup.
+// Does what the owner asked for in the menu: stores or clears settings and applies them, or starts or stops web setup.
 void handleMenuRequest() {
   const ConfigMenu::Request request = screen.takeMenuRequest();
+  bool ok = true;
   switch (request.kind) {
-    case ConfigMenu::Request::Kind::None: return;
-    case ConfigMenu::Request::Kind::StartSetup: startWifiSetup(false); return;
-    case ConfigMenu::Request::Kind::StopSetup: wifiSetup.close(); return;
-    case ConfigMenu::Request::Kind::Forget:
-      if (!changeAddedNetworks(Settings::withoutNetwork(addedNetworks, request.ssid))) {
-        screen.menuRequestFailed();
-      }
-      return;
-    case ConfigMenu::Request::Kind::Store:
-    case ConfigMenu::Request::Kind::Clear: break;
+    case ConfigMenu::Request::Kind::None: break;
+    case ConfigMenu::Request::Kind::StartSetup: startWebSetup(false); break;
+    case ConfigMenu::Request::Kind::StopSetup: webSetup.close(); break;
+    case ConfigMenu::Request::Kind::Store: ok = changeSettings(request.group, request.values); break;
+    case ConfigMenu::Request::Kind::Clear: ok = resetSettings(); break;
   }
-  const bool store = request.kind == ConfigMenu::Request::Kind::Store;
-  const bool ok =
-      store ? Settings::store(request.group, unit, request.values, fileValues) : Settings::clearStored();
-  Serial.printf("Settings: %s %s %s\n", store ? "storing" : "clearing", store ? groupName(request.group) : "all groups and added Wi-Fi networks",
-                ok ? "done" : "failed");
   if (!ok) {
     screen.menuRequestFailed();
-    return;
   }
-  if (!store) {
-    useAddedNetworks({});
-  }
-  const Settings::Adjustable &values = store ? request.values : fileValues;
-  if (values.rotation != rotationSetting) {
-    rotationSetting = values.rotation;
-    orientation.setRotation(rotationSetting);
-    screen.setRotation(orientation.upsideDown());
-  }
-  screen.setAdjustable(values);
 }
 
 // The Dexcom task runs outside the loop watchdog, so the loop restarts the device if the task stops responding.
@@ -447,8 +463,8 @@ void setup() {
     applyStoredSettings(startSettings);
   }
   // Without valid settings the screen still follows the sensor, so the instructions can be read either way up.
-  rotationSetting = startSettings.rotation;
-  orientation.begin(rotationSetting);
+  activeValues = startSettings.adjustable();
+  orientation.begin(activeValues.rotation);
   screen.setRotation(orientation.upsideDown());
   sound.begin();
   if (settingsOk) {
@@ -456,10 +472,10 @@ void setup() {
     screen.showReading(screenState());
     fileNetworks = result.settings.wifiNetworks;
     addedNetworks = Settings::loadAddedNetworks();
-    screen.setWifiNetworks(knownNetworks<ConfigMenu::Network>());
+    screen.setHasAddedNetworks(!addedNetworks.empty());
     wifi.begin(Settings::joinedNetworks(fileNetworks, addedNetworks));
     if (fileNetworks.empty() && addedNetworks.empty()) {
-      startWifiSetup(true);
+      startWebSetup(true);
     }
     dexcomSettings = result.settings;
   }
@@ -479,7 +495,7 @@ void loop() {
   if (settingsOk) {
     handleMenuRequest();
     wifi.poll();
-    handleWifiSetup();
+    handleWebSetup();
     // Certificate checks need the date, so the client starts after the first NTP sync of this startup.
     if (!dexcomStarted && wifi.isTimeSet()) {
       dexcomStarted = true;

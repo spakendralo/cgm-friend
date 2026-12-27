@@ -1,11 +1,11 @@
-// Host tests for Wi-Fi setup: pio test -e native
+// Host tests for web setup: pio test -e native
 #include <unity.h>
 
-#include "../../src/wifisetup/wifisetup.h"
+#include "../../src/websetup/websetup.h"
 
 namespace {
 
-using namespace wifisetup;
+using namespace websetup;
 using Action = Flow::Action;
 using Kind = Command::Kind;
 
@@ -34,9 +34,21 @@ std::vector<Known> addedNetworks(size_t count) {
   return known;
 }
 
-Flow openFlow(uint32_t now = 0, size_t added = 1) {
+Command store(Settings::Group group, const std::vector<Settings::Field> &fields) {
+  Command c;
+  c.kind = Kind::Store;
+  c.group = group;
+  c.fields = fields;
+  return c;
+}
+
+Command storeThresholds(const char *low, const char *high) {
+  return store(Settings::Group::Thresholds, {{"urgent_low", "54"}, {"low", low}, {"high", high}, {"very_high", "250"}});
+}
+
+Flow openFlow(uint32_t now = 0, size_t added = 1, const Device &device = Device()) {
   Flow flow;
-  flow.begin(now, addedNetworks(added));
+  flow.begin(now, addedNetworks(added), device);
   flow.opened(now, true);
   return flow;
 }
@@ -75,10 +87,24 @@ void test_forms() {
   TEST_ASSERT_TRUE(parseCommand("token=tok3n&action=survey", TOKEN).kind == Kind::Survey);
 }
 
+void test_settings_forms() {
+  const Command c = parseCommand(
+      "token=tok3n&action=store&group=night&night_start=21%3A30&night_end=07%3A00&idle_off_hours=0&low=1", TOKEN);
+  TEST_ASSERT_TRUE(c.kind == Kind::Store && c.group == Settings::Group::NightIdle);
+  TEST_ASSERT_EQUAL(3, c.fields.size());
+  TEST_ASSERT_EQUAL_STRING("21:30", c.fields[0].value.c_str());
+  // A field that is missing is left out, so that it is refused later.
+  TEST_ASSERT_EQUAL(1, parseCommand("token=tok3n&action=store&group=display&rotation=0", TOKEN).fields.size());
+  TEST_ASSERT_TRUE(parseCommand("token=tok3n&action=reset", TOKEN).kind == Kind::Reset);
+  TEST_ASSERT_TRUE(parseCommand("token=tok3n&action=finish", TOKEN).kind == Kind::Finish);
+}
+
 void test_malformed_forms_and_other_tokens_are_ignored() {
   for (const char *body : {"", "&", "=", "action=survey", "token=&action=survey", "token=other&action=survey",
                            "token=tok3n&action=other", "token=tok3n&action=add&ssid=a%2", "token=tok3n&action=add&ssid=%zz",
-                           "token=tok3n&action=add&ssid=a%00b"}) {
+                           "token=tok3n&action=add&ssid=a%00b", "token=tok3n&action=store",
+                           "token=tok3n&action=store&group=other", "token=tok3n&action=store&group=display&rotation=%",
+                           "token=other&action=reset"}) {
     TEST_ASSERT_TRUE_MESSAGE(parseCommand(body, TOKEN).kind == Kind::None, body);
   }
   TEST_ASSERT_TRUE(parseCommand("token=&action=survey", "").kind == Kind::None);
@@ -96,24 +122,138 @@ void test_add_a_network() {
   assertAction(Action::Save, flow);
   TEST_ASSERT_EQUAL_STRING("Hotel", flow.network().ssid.c_str());
   flow.stored(5000, true);
-  assertPhase(Phase::Connected, flow);
+  assertPhase(Phase::Ready, flow);
+  TEST_ASSERT_EQUAL_STRING("Connected to \"Hotel\" and saved.", flow.message().c_str());
   TEST_ASSERT_TRUE(flow.network().password.empty());
-  flow.poll(14999);
+  flow.poll(5000 + IDLE_LIMIT_MS - 1);  // it stays open for other changes
   TEST_ASSERT_TRUE(flow.isActive());
-  flow.poll(15000);
+  flow.poll(5000 + IDLE_LIMIT_MS);
   TEST_ASSERT_FALSE(flow.isActive());
 }
 
-void test_using_the_page_keeps_setup_open_after_a_success() {
+// Scenario: change several settings
+void test_change_several_settings() {
   Flow flow = openFlow();
-  flow.command(1000, add());
-  flow.tested(true, "");
-  flow.stored(5000, true);
-  flow.command(6000, simple(Kind::Survey));
-  assertPhase(Phase::Surveying, flow);
-  flow.surveyed();
-  flow.poll(60000);
+  flow.command(1000, storeThresholds("70", "200"));
+  assertPhase(Phase::Storing, flow);
+  assertAction(Action::Store, flow);
+  TEST_ASSERT_TRUE(flow.group() == Settings::Group::Thresholds);
+  TEST_ASSERT_EQUAL(200, flow.values().thresholds.high);
+  TEST_ASSERT_EQUAL(120, flow.values().highReminderMinutes);
+  flow.setActive(flow.values());
+  flow.stored(1100, true);
   assertPhase(Phase::Ready, flow);
+  TEST_ASSERT_EQUAL_STRING("Thresholds saved.", flow.message().c_str());
+  TEST_ASSERT_FALSE(flow.isProblem());
+
+  flow.command(400000, store(Settings::Group::Reminders, {{"reminders", "off"},
+                                                         {"high_reminder_minutes", "120"},
+                                                         {"low_reminder_minutes", "30"}}));
+  assertAction(Action::Store, flow);
+  TEST_ASSERT_FALSE(flow.values().remindersOn);
+  TEST_ASSERT_EQUAL(200, flow.values().thresholds.high);  // the earlier change is kept
+  flow.setActive(flow.values());
+  flow.stored(400000, true);
+  flow.poll(400000 + IDLE_LIMIT_MS - 1);  // each change starts the 10 minutes again
+  TEST_ASSERT_TRUE(flow.isActive());
+}
+
+// Scenario: invalid settings
+void test_invalid_settings_are_refused_and_stay_as_typed() {
+  Flow flow = openFlow();
+  flow.command(1000, storeThresholds("'190", "180"));
+  assertPhase(Phase::Ready, flow);
+  assertAction(Action::None, flow);
+  TEST_ASSERT_TRUE(flow.isProblem());
+  const std::string page = renderPage(flow, {}, TOKEN, 1);
+  TEST_ASSERT_TRUE(contains(page, "value='&#39;190'"));
+  flow.command(1000, storeThresholds("190", "180"));
+  assertAction(Action::None, flow);
+  TEST_ASSERT_EQUAL_STRING("Thresholds not saved. High must be above Low.", flow.message().c_str());
+  flow.command(1000, store(Settings::Group::Display, {{"rotation", "0"}}));
+  assertAction(Action::None, flow);
+  TEST_ASSERT_TRUE(flow.isProblem());
+  TEST_ASSERT_FALSE(contains(renderPage(flow, {}, TOKEN, 1), "value='190'"));  // dropped by the next command
+}
+
+void test_unchanged_settings_are_not_stored() {
+  Flow flow = openFlow();
+  flow.command(1000, storeThresholds("70", "180"));
+  assertAction(Action::None, flow);
+  assertPhase(Phase::Ready, flow);
+  TEST_ASSERT_FALSE(flow.isProblem());
+}
+
+void test_settings_that_could_not_be_stored_stay_as_typed() {
+  Flow flow = openFlow();
+  flow.command(1000, storeThresholds("70", "200"));
+  flow.stored(1100, false);
+  TEST_ASSERT_TRUE(flow.isProblem());
+  TEST_ASSERT_EQUAL(180, flow.device().active.thresholds.high);
+  TEST_ASSERT_TRUE(contains(renderPage(flow, {}, TOKEN, 1), "value='200'"));
+}
+
+// Scenario: reset on the phone
+void test_reset_names_what_differs() {
+  Flow flow = openFlow(0, 0);
+  TEST_ASSERT_FALSE(contains(renderPage(flow, {}, TOKEN, 1), "value=reset"));
+  Settings::Adjustable active = flow.device().active;
+  active.idleOffHours = 1;
+  flow.setActive(active);
+  std::string page = renderPage(flow, {}, TOKEN, 1);
+  TEST_ASSERT_TRUE(contains(page, "value=reset") && contains(page, "<li>Night &amp; idle</li>"));
+  TEST_ASSERT_FALSE(contains(page, "<li>Thresholds</li>") || contains(page, "<li>Added"));
+  flow.setKnown(addedNetworks(1));
+  TEST_ASSERT_TRUE(contains(renderPage(flow, {}, TOKEN, 1), "<li>Added Wi-Fi networks"));
+  flow.command(1000, simple(Kind::Reset));
+  assertAction(Action::Clear, flow);
+  flow.setKnown(addedNetworks(0));
+  flow.setActive(flow.device().file);
+  flow.stored(1100, true);
+  assertPhase(Phase::Ready, flow);
+  TEST_ASSERT_FALSE(flow.isProblem());
+  TEST_ASSERT_TRUE(contains(renderPage(flow, {}, TOKEN, 1), "Nothing changed on the device"));
+}
+
+// Scenario: finish
+void test_finish_shows_a_last_page_and_ends() {
+  Flow flow = openFlow();
+  flow.command(1000, simple(Kind::Finish));
+  assertPhase(Phase::Finished, flow);
+  TEST_ASSERT_FALSE(contains(renderPage(flow, {}, TOKEN, 1), "<form"));
+  flow.command(1100, simple(Kind::Survey));
+  assertAction(Action::None, flow);
+  flow.poll(1000 + FINISH_DELAY_MS - 1);
+  TEST_ASSERT_TRUE(flow.isActive());
+  flow.poll(1000 + FINISH_DELAY_MS);
+  TEST_ASSERT_FALSE(flow.isActive());
+}
+
+void test_page_shows_the_settings_in_effect_in_their_unit() {
+  Device device;
+  device.unit = GlucoseUnit::MmolL;
+  device.active.thresholds = {30, 39, 100, 139};
+  device.active.remindersOn = false;
+  device.active.rotation = Settings::Rotation::UpsideDown;
+  const std::string page = renderPage(openFlow(0, 1, device), {}, TOKEN, 1);
+  for (const char *part : {"(mmol/L)", "name=low type=text required value='3,9'", "inputmode=decimal",
+                           "<option value=off selected>", "<option value=low selected>", "<option value=180 selected>",
+                           "name=high_reminder_minutes type=number required value='120' min=0 max=300",
+                           "name=night_start type=time required value='22:00'",
+                           "name=idle_off_hours type=number required value='6' min=0 max=99"}) {
+    TEST_ASSERT_TRUE_MESSAGE(contains(page, part), part);
+  }
+}
+
+void test_the_part_last_used_is_open() {
+  Flow flow = openFlow();
+  TEST_ASSERT_FALSE(contains(renderPage(flow, {}, TOKEN, 1), "<details open>"));
+  flow.setKnown({});  // nothing can work without a network
+  TEST_ASSERT_TRUE(contains(renderPage(flow, {}, TOKEN, 1), "<details open><summary>Wi-Fi"));
+  flow.command(1000, storeThresholds("70", "180"));
+  const std::string page = renderPage(flow, {}, TOKEN, 1);
+  TEST_ASSERT_TRUE(contains(page, "<details open><summary>Thresholds"));
+  TEST_ASSERT_FALSE(contains(page, "<details open><summary>Wi-Fi"));
 }
 
 // Scenario: wrong password
@@ -197,7 +337,7 @@ void test_setup_ends_after_10_minutes_without_use_also_across_a_wrap() {
 
 void test_access_point_that_does_not_open() {
   Flow flow;
-  flow.begin(0, {});
+  flow.begin(0, {}, {});
   assertPhase(Phase::Starting, flow);
   flow.opened(100, false);
   assertPhase(Phase::Broken, flow);
@@ -237,7 +377,15 @@ int main() {
   RUN_TEST(test_forms);
   RUN_TEST(test_malformed_forms_and_other_tokens_are_ignored);
   RUN_TEST(test_add_a_network);
-  RUN_TEST(test_using_the_page_keeps_setup_open_after_a_success);
+  RUN_TEST(test_settings_forms);
+  RUN_TEST(test_change_several_settings);
+  RUN_TEST(test_invalid_settings_are_refused_and_stay_as_typed);
+  RUN_TEST(test_unchanged_settings_are_not_stored);
+  RUN_TEST(test_settings_that_could_not_be_stored_stay_as_typed);
+  RUN_TEST(test_reset_names_what_differs);
+  RUN_TEST(test_finish_shows_a_last_page_and_ends);
+  RUN_TEST(test_page_shows_the_settings_in_effect_in_their_unit);
+  RUN_TEST(test_the_part_last_used_is_open);
   RUN_TEST(test_failed_test_saves_nothing_until_asked);
   RUN_TEST(test_invalid_networks_are_refused_before_a_test);
   RUN_TEST(test_a_sixth_network_is_refused_but_a_known_one_can_change);

@@ -19,7 +19,10 @@ Must:
   The owner changes settings by editing that file on a computer. These groups can also be changed on the device:
     the four thresholds; the reminder limits with a switch for all reminders; brightness and rotation; night hours and
     the idle timeout.
-  The reminder switch exists only on the device and has no key. It is on unless it was stored as off.
+  The settings of each of these groups can be written as text and read back, for the setup page, in the form and by the
+    rules of the settings file. A missing or invalid one is reported by its key name and leaves the whole group unchanged.
+    The reminder switch is `reminders` there, with `on` or `off`.
+  The reminder switch exists only on the device and has no key in the file. It is on unless it was stored as off.
   Settings are read once at startup. A changed file takes effect after a restart.
   Each line is `key=value`. The value is everything after the first `=`, with surrounding whitespace removed.
   A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
@@ -89,6 +92,9 @@ Exposes:
   @Settings.load
   @Settings.parse
   @Settings.Adjustable
+  @Settings.fields
+  @Settings.readFields
+  @Settings.changedGroups
   @Settings.applyStored
   @Settings.store
   @Settings.clearStored
@@ -109,6 +115,7 @@ Tasks:
   [x] #8 Store thresholds in NVS, apply them at startup and clear them.
   [x] #9 Store reminders, brightness and rotation, and night hours and the idle timeout in NVS as groups of their own.
   [x] #10 Store Wi-Fi networks added on the device, and make the Wi-Fi keys optional.
+  [x] #11 Write and read the groups as text for the setup page.
 
 Done when:
   The parsing and validation rules and the check of stored groups are covered by native tests that pass with `pio test -e native`.

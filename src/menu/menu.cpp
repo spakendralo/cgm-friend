@@ -11,11 +11,10 @@ constexpr int16_t RIGHT_X = 2 * SIDE + HALF_WIDTH;
 constexpr int16_t ROW_TOP = 52;
 constexpr int16_t ROW_HEIGHT = 68;
 constexpr int16_t ROW_STEP = ROW_HEIGHT + SIDE;
-// Lists of five rows, on the top page and the Wi-Fi page.
+// The five rows of the top page.
 constexpr int16_t LIST_TOP = 40;
 constexpr int16_t LIST_HEIGHT = 60;
 constexpr int16_t LIST_BOTTOM_TOP = LIST_TOP + 5 * (LIST_HEIGHT + SIDE);
-constexpr size_t LIST_ROWS = 5;
 constexpr int16_t STEP_TOP = 200;
 constexpr int16_t STEP_HEIGHT = 120;
 constexpr int16_t BOTTOM_TOP = 364;
@@ -67,7 +66,6 @@ ConfigMenu::Page parentOf(ConfigMenu::Page page) {
   switch (page) {
     case ConfigMenu::Page::Editor:
     case ConfigMenu::Page::Choices: return ConfigMenu::Page::Group;
-    case ConfigMenu::Page::WifiNetwork: return ConfigMenu::Page::Wifi;
     default: return ConfigMenu::Page::Top;
   }
 }
@@ -151,25 +149,6 @@ void ConfigMenu::begin(GlucoseUnit unit, const Settings::Adjustable &active, con
   file_ = file;
 }
 
-std::vector<ConfigMenu::Group> ConfigMenu::changedGroups() const {
-  std::vector<Group> changed;
-  for (Group group : Settings::GROUPS) {
-    if (!Settings::sameGroup(group, active_, file_)) {
-      changed.push_back(group);
-    }
-  }
-  return changed;
-}
-
-bool ConfigMenu::hasAddedNetworks() const {
-  for (const Network &network : networks_) {
-    if (!network.fromFile) {
-      return true;
-    }
-  }
-  return false;
-}
-
 void ConfigMenu::open(uint32_t nowMillis) {
   lastTouchMs_ = nowMillis;
   show(Page::Top);
@@ -177,20 +156,12 @@ void ConfigMenu::open(uint32_t nowMillis) {
 
 void ConfigMenu::openSetup(uint32_t nowMillis) {
   lastTouchMs_ = nowMillis;
-  show(Page::WifiSetup);
+  show(Page::PhoneSetup);
 }
 
 void ConfigMenu::endSetup() {
-  if (page_ == Page::WifiSetup) {
+  if (page_ == Page::PhoneSetup) {
     show(Page::Closed);
-  }
-}
-
-void ConfigMenu::setNetworks(const std::vector<Network> &networks) {
-  networks_ = networks;
-  firstNetwork_ = 0;
-  if (page_ == Page::WifiNetwork) {
-    show(Page::Wifi);
   }
 }
 
@@ -214,10 +185,6 @@ std::vector<ConfigMenu::Button> ConfigMenu::buttons() const {
     listTop += LIST_HEIGHT + SIDE;
     return all.back();
   };
-  auto listBottom = [&](Action left, Action right) {
-    all.push_back(button(left, SIDE, LIST_BOTTOM_TOP, HALF_WIDTH, LIST_HEIGHT));
-    all.push_back(button(right, RIGHT_X, LIST_BOTTOM_TOP, HALF_WIDTH, LIST_HEIGHT));
-  };
   int16_t rowTop = ROW_TOP;
   auto row = [&](Action action) -> Button & {
     all.push_back(button(action, SIDE, rowTop, FULL_WIDTH, ROW_HEIGHT));
@@ -230,30 +197,11 @@ std::vector<ConfigMenu::Button> ConfigMenu::buttons() const {
       for (Group group : Settings::GROUPS) {
         listRow(Action::OpenGroup).group = group;
       }
-      listRow(Action::OpenWifi);
-      listBottom(Action::Reset, Action::Close);
+      listRow(Action::OpenSetup);
+      all.push_back(button(Action::Reset, SIDE, LIST_BOTTOM_TOP, HALF_WIDTH, LIST_HEIGHT));
+      all.push_back(button(Action::Close, RIGHT_X, LIST_BOTTOM_TOP, HALF_WIDTH, LIST_HEIGHT));
       break;
-    case Page::Wifi: {
-      const bool more = networks_.size() > LIST_ROWS;
-      const size_t rows = more ? LIST_ROWS - 1 : LIST_ROWS;
-      for (size_t i = firstNetwork_; i < networks_.size() && i < firstNetwork_ + rows; ++i) {
-        listRow(Action::OpenNetwork).choice = static_cast<int16_t>(i);
-      }
-      if (more) {
-        // Always in the last row, so it can be tapped repeatedly.
-        all.push_back(button(Action::More, SIDE, LIST_BOTTOM_TOP - LIST_HEIGHT - SIDE, FULL_WIDTH, LIST_HEIGHT));
-      }
-      listBottom(Action::Back, Action::Add);
-      break;
-    }
-    case Page::WifiNetwork:
-      if (network_.fromFile) {
-        all.push_back(button(Action::Back, SIDE, BOTTOM_TOP, FULL_WIDTH, BOTTOM_HEIGHT));
-      } else {
-        bottom(Action::Cancel, Action::Forget);
-      }
-      break;
-    case Page::WifiSetup:
+    case Page::PhoneSetup:
       all.push_back(button(Action::Close, SIDE, LIST_BOTTOM_TOP, FULL_WIDTH, LIST_HEIGHT));
       break;
     case Page::Group:
@@ -388,35 +336,16 @@ void ConfigMenu::act(const Button &b) {
       }
       break;
     case Action::Close: {
-      const bool setup = page_ == Page::WifiSetup;
+      const bool setup = page_ == Page::PhoneSetup;
       show(Page::Closed);
       if (setup) {
         request_.kind = Request::Kind::StopSetup;
       }
       break;
     }
-    case Action::OpenWifi:
-      firstNetwork_ = 0;
-      show(Page::Wifi);
-      break;
-    case Action::OpenNetwork:
-      network_ = networks_[static_cast<size_t>(b.choice)];
-      show(Page::WifiNetwork);
-      break;
-    case Action::More:
-      firstNetwork_ += LIST_ROWS - 1;
-      if (firstNetwork_ >= networks_.size()) {
-        firstNetwork_ = 0;
-      }
-      break;
-    case Action::Add:
-      show(Page::WifiSetup);
+    case Action::OpenSetup:
+      show(Page::PhoneSetup);
       request_.kind = Request::Kind::StartSetup;
-      break;
-    case Action::Forget:
-      request_.kind = Request::Kind::Forget;
-      request_.ssid = network_.ssid;
-      waiting_ = true;
       break;
   }
 }
@@ -434,7 +363,7 @@ void ConfigMenu::save() {
 }
 
 void ConfigMenu::poll(uint32_t nowMillis) {
-  if (page_ == Page::WifiSetup) {
+  if (page_ == Page::PhoneSetup) {
     return;  // setup has its own time limit
   }
   if (isOpen() && nowMillis - lastTouchMs_ >= TIMEOUT_MS) {

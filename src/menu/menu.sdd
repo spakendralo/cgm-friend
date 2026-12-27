@@ -15,15 +15,11 @@ References:
 
 Must:
   The menu opens on the top page. It lists the groups `Thresholds`, `Reminders`, `Display` and `Night & idle` and then
-    `Wi-Fi`, with the buttons `Reset` and `Close` below them.
-  `Wi-Fi` opens a page that lists the known networks by name, with the buttons `Back` and `Add` below them. More than
-    five are split over pages of four, and a row `More` leads to the next page and from the last to the first.
-  Tapping a network opens its page. For a network added on the device it has the buttons `Cancel` and `Forget`; `Forget`
-    reports that network to be forgotten, and the `Wi-Fi` page follows when that is done. For a network of the settings
-    file it says so and has only `Back`.
-  `Add` opens the setup page and reports that Wi-Fi setup is to start. The page has only the button `Close`, which closes
-    the menu and reports that setup is to stop. The 60 s timeout does not apply to it. When setup ends by itself, the
-    menu closes. The setup page can also be opened from outside the menu.
+    `Phone setup`, with the buttons `Reset` and `Close` below them.
+  `Phone setup` opens the setup page and reports that web setup is to start. The page has only the button `Close`, which
+    closes the menu and reports that setup is to stop. The 60 s timeout does not apply to it. Settings changed on the
+    phone leave it open. When setup ends by itself, the menu closes. The setup page can also be opened from outside the
+    menu.
   Tapping a group opens its page, which lists the group's settings with their active values and a `Back` button to the
     top page.
   `Thresholds` lists the four thresholds from the highest to the lowest, named `Very high`, `High`, `Low` and
@@ -71,11 +67,11 @@ Tasks:
   [x] #2 Check on the board that rows and buttons are easy to hit and that repeating is easy to control.
   [x] #3 Group the settings and add reminders, brightness, rotation, night hours and the idle timeout.
   [x] #4 Check on the board that the group pages, the choices and the time editor are easy to read and use.
-  [x] #5 Add the Wi-Fi pages.
+  [x] #5 Open the setup page.
   [ ] #6 Check on the board that the top page's lower rows are still easy to hit.
 
 Done when:
-  The pages, value limits, repeating, choices, saving, reset, the Wi-Fi pages and the timeout are covered by native tests that pass with
+  The pages, value limits, repeating, choices, saving, reset, the setup page and the timeout are covered by native tests that pass with
     `pio test -e native`.
 
 Scenario: change a threshold
@@ -121,11 +117,11 @@ Scenario: reset needs confirmation
   Then `Thresholds` and `Night & idle` are named and nothing has changed yet
   And only after `Reset` is tapped again are the stored settings reported to be cleared
 
-Scenario: forget an added network
-  Given `Hotel` was added on the device
-  When the person opens `Wi-Fi`, taps `Hotel` and taps `Forget`
-  Then `Hotel` is reported to be forgotten
-  And when that is done, the `Wi-Fi` page is shown without it
+Scenario: open the phone setup
+  Given the top page is shown
+  When the person taps `Phone setup`
+  Then the setup page is shown and web setup is reported to start
+  And it stays open without a touch until `Close` is tapped or setup ends
 
 Scenario: menu left open
   Given the editor shows an unsaved change

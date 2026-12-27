@@ -569,6 +569,54 @@ void test_adjust_sets_every_adjustable_setting() {
   }
 }
 
+void test_fields_are_read_back_as_written() {
+  Settings::Adjustable mmol = savedValues();
+  mmol.thresholds = {30, 39, 100, 139};
+  TEST_ASSERT_EQUAL_STRING("3,9", Settings::fields(Group::Thresholds, GlucoseUnit::MmolL, mmol)[2].value.c_str());
+  TEST_ASSERT_EQUAL_STRING("22:00", Settings::fields(Group::NightIdle, GlucoseUnit::MgDl, FILE_VALUES)[0].value.c_str());
+  TEST_ASSERT_EQUAL_STRING("07:00", Settings::fields(Group::NightIdle, GlucoseUnit::MgDl, FILE_VALUES)[1].value.c_str());
+  for (Group group : Settings::GROUPS) {
+    Settings::Adjustable read = FILE_VALUES;
+    const auto fields = Settings::fields(group, GlucoseUnit::MmolL, mmol);
+    TEST_ASSERT_TRUE(Settings::readFields(group, GlucoseUnit::MmolL, fields, read).empty());
+    const auto changed = Settings::changedGroups(FILE_VALUES, read);
+    TEST_ASSERT_EQUAL(1, changed.size());
+    TEST_ASSERT_TRUE(changed[0] == group && Settings::sameGroup(group, mmol, read));
+  }
+}
+
+void test_wrong_fields_change_nothing() {
+  using Fields = std::vector<Settings::Field>;
+  Settings::Adjustable values = FILE_VALUES;
+  auto problems = [&](Group group, const Fields &fields) {
+    const auto all = Settings::readFields(group, GlucoseUnit::MgDl, fields, values);
+    TEST_ASSERT_TRUE(Settings::changedGroups(FILE_VALUES, values).empty());
+    std::string text;
+    for (const SettingsProblem &p : all) {
+      text += p.where + " " + p.reason + ";";
+    }
+    return text;
+  };
+  TEST_ASSERT_EQUAL_STRING(
+      "high must be above low;",
+      problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "180"}, {"high", "170"}, {"very_high", "250"}}).c_str());
+  TEST_ASSERT_EQUAL_STRING("very_high is missing;",
+                           problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "70"}, {"high", "170"}}).c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      "reminders must be on or off;low_reminder_minutes must be a whole number of minutes from 0 to 300;",
+      problems(Group::Reminders,
+               {{"reminders", ""}, {"high_reminder_minutes", "10"}, {"low_reminder_minutes", "301"}}).c_str());
+  TEST_ASSERT_EQUAL_STRING("rotation must be auto, 0 or 180;",
+                           problems(Group::Display, {{"brightness", "high"}, {"rotation", "90"}}).c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      "night_end must differ from the other night time;",
+      problems(Group::NightIdle, {{"night_start", "7:00"}, {"night_end", " 07:00 "}, {"idle_off_hours", "1"}}).c_str());
+}
+
+void test_the_reminder_switch_is_no_key_of_the_file() {
+  TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "reminders=off\n"), "reminders", "unknown key"));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_spec_example_file);
@@ -613,5 +661,8 @@ int main() {
   RUN_TEST(test_damaged_records_are_rejected);
   RUN_TEST(test_invalid_stored_values_are_rejected);
   RUN_TEST(test_adjust_sets_every_adjustable_setting);
+  RUN_TEST(test_fields_are_read_back_as_written);
+  RUN_TEST(test_wrong_fields_change_nothing);
+  RUN_TEST(test_the_reminder_switch_is_no_key_of_the_file);
   return UNITY_END();
 }

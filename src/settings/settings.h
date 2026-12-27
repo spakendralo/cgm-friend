@@ -8,6 +8,7 @@
 #include "../glucose/glucose.h"
 #include "../timezone/timezone.h"
 
+struct SettingsProblem;
 struct SettingsResult;
 
 // Device settings from `/dexcom-friend.cfg` on the microSD card.
@@ -86,6 +87,22 @@ struct Settings {
 
   // Whether two sets of settings agree in a group.
   static bool sameGroup(Group group, const Adjustable &a, const Adjustable &b);
+
+  // The groups in which two sets of settings differ.
+  static std::vector<Group> changedGroups(const Adjustable &a, const Adjustable &b);
+
+  // A setting as text, with the key and in the form of the settings file. The reminder switch, which the file does not
+  // have, is `reminders` with `on` or `off`.
+  struct Field {
+    std::string key;
+    std::string value;
+  };
+  // The settings of a group, in the order of the menu.
+  static std::vector<Field> fields(Group group, GlucoseUnit unit, const Adjustable &values);
+  // Reads all fields of a group into `values`, by the rules of the settings file. When any is missing or invalid, returns
+  // what is wrong and leaves `values` as they are.
+  static std::vector<SettingsProblem> readFields(Group group, GlucoseUnit unit, const std::vector<Field> &given,
+                                                 Adjustable &values);
 
   // The record kept for a group changed on the device: a format version, the unit for thresholds, the group's values,
   // and those the settings file gave at that time. Builds on the host, for tests.

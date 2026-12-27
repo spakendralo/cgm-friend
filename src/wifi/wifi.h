@@ -27,11 +27,11 @@ class WifiConnection {
   // Changes the known networks. A connection to one that is no longer known is dropped.
   void setNetworks(const Networks &networks);
 
-  // While Wi-Fi setup is open, the connection is kept, but no attempts are made on their own: they would move the radio
+  // While web setup is open, the connection is kept, but no attempts are made on their own: they would move the radio
   // to other channels and drop the phone from the access point.
   void setSetupOpen(bool open);
 
-  // The next three are for Wi-Fi setup, while it is open. A survey lists the networks in range, strongest first and each
+  // The next three are for web setup, while it is open. A survey lists the networks in range, strongest first and each
   // name once. It has finished when isSurveying() is false.
   void startSurvey();
   bool isSurveying() const { return surveying_; }
