@@ -351,6 +351,13 @@ MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit) {
         case Settings::Brightness::Low: break;
       }
       return {"Low", ""};
+    case Item::ReminderVolume:
+      switch (static_cast<Settings::ReminderVolume>(value)) {
+        case Settings::ReminderVolume::Loud: return {"Loud", ""};
+        case Settings::ReminderVolume::Normal: return {"Normal", ""};
+        case Settings::ReminderVolume::Quiet: break;
+      }
+      return {"Quiet", ""};
     case Item::Rotation:
       switch (static_cast<Settings::Rotation>(value)) {
         case Settings::Rotation::Auto: return {"Auto", ""};

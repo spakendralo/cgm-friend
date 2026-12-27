@@ -170,16 +170,19 @@ below describes the target state.
     - **Verified by:** `AC-18`
 
 - **FR-17 - MUST:** When a reminder (`FR-16`) appears, the device beeps: three low tones for low, three high tones for
-  high, at a codec volume of 0 dB. Without an answer it beeps again every minute, until the reminder is
-  snoozed, ignored or no longer applies. It beeps by day and by night, also while the display is off.
+  high. Without an answer it beeps again every minute, until the reminder is
+  snoozed, ignored or no longer applies. It beeps by day and by night, also while the display is off. The volume is a
+  setting: loud, normal (the default) or quiet. A volume saved on the device or on the phone page is heard at once as a
+  single high beep.
     - **Source:** owner instructions, 2026-12-26 (beep, 0 dB, low and high tone, every minute without an answer);
-      ISSUE-11; ISSUE-26 (three tones); ASSUMPTION: also at night, because a long low matters most while asleep
-    - **Realized by:** SpecDD /src/sound/sound.sdd, SpecDD /src/display/display.sdd, SpecDD /src/src.sdd
-    - **Verified by:** `AC-19`
+      ISSUE-11; ISSUE-26 (three tones); ISSUE-27 and owner decisions, 2026-12-27 (three volumes, preview); ASSUMPTION: also at night, because a long low matters most while asleep
+    - **Realized by:** SpecDD /src/sound/sound.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/display/display.sdd,
+      SpecDD /src/src.sdd
+    - **Verified by:** `AC-19`, `AC-30`
 
 - **FR-18 - MUST:** Touching the glucose screen with two fingers opens a configuration menu in which the owner can
-  change the settings, in five groups: the unit and the thresholds of `FR-5`; the reminder limits of `FR-16` and a switch
-  for all reminders; the starting brightness (`FR-7`) and the rotation (`FR-14`); the night hours and the idle timeout
+  change the settings, in five groups: the unit and the thresholds of `FR-5`; the reminder limits of `FR-16`, a switch
+  for all reminders and the volume of the beeps (`FR-17`); the starting brightness (`FR-7`) and the rotation (`FR-14`); the night hours and the idle timeout
   (`FR-13`); the Dexcom region (`FR-1`) and the time zone (`FR-12`). It also adds and forgets Wi-Fi networks (`FR-20`).
   Changing the unit converts the thresholds (`DEC-24`). Tapping a setting opens an editor with minus and plus buttons, or a page with its choices, that allow only
   valid values. A change applies only when it is saved, and then at once, without a restart. The menu closes by its
@@ -456,15 +459,16 @@ over NTP (`DEC-7`).
     - **Decision:** The sound accompanies a reminder of a long high or low, never a single value, and repeats every
       minute without an answer. Each beep is three tones of 400 ms, at 600 Hz or 2000 Hz, with silent pauses of 264 ms
       (66% of the tone length), 1728 ms in total. They are played with the Arduino core's I2S driver from their own
-      task.
+      task. The codec plays them at -12 dB for quiet, 0 dB for normal or about +12 dB for loud.
     - **Alternatives:** One beep per reminder; a single tone per beep, used until 2026-12-27, which was easy to miss;
-      treating no answer as a snooze; an audio library, which plain tones do not need.
+      treating no answer as a snooze; an audio library, which plain tones do not need; a fixed 0 dB, used until
+      2026-12-27; a fourth volume at -24 dB; five volumes in dB up to +24 dB.
     - **Consequences:** The device behaves like an alarm for long highs and lows, but `CON-1` still holds: it depends
       on Wi-Fi and an unofficial interface, so the Dexcom app's alarms stay necessary. A long high at night beeps
       until answered. There is no separate mute: a limit of 0, or the reminder switch in the menu (`FR-18`), turns off
-      both the text and the beep.
+      both the text and the beep. The tones are almost full scale at 0 dB, so loud clips them and sounds harsher.
     - **Source:** owner decisions, 2026-12-26 and 2026-12-27 (a switch instead of a mute); ISSUE-11; frequencies and length proposed by Claude and checked by
-      the owner on the board, 2026-12-26; three tones with pauses: ISSUE-26
+      the owner on the board, 2026-12-26; three tones with pauses: ISSUE-26; volumes: ISSUE-27
 
 - **DEC-17 - Answer reminders with two buttons in the graph half**
     - **Context:** `FR-16` needs two different answers, and a tap already steps the brightness (`FR-7`).
@@ -647,6 +651,9 @@ over NTP (`DEC-7`).
   username and password are neither in the menu nor on the page.
 - **AC-29:** In the menu, a visible network can be chosen, its password typed, and the device connects and saves it. With a
   wrong password the reason is shown and nothing is saved. The network can be forgotten in the menu.
+- **AC-30:** `reminder_volume` in the settings file, `Volume` in the menu and `Volume` on the phone page each change how
+  loud the beeps are. The three volumes are clearly different. A volume saved in the menu or on the page is heard at once
+  and is still in effect after a power cycle.
 
 ## Risks
 

@@ -148,9 +148,11 @@ void test_change_several_settings() {
 
   flow.command(400000, store(Settings::Group::Reminders, {{"reminders", "off"},
                                                          {"high_reminder_minutes", "120"},
-                                                         {"low_reminder_minutes", "30"}}));
+                                                         {"low_reminder_minutes", "30"},
+                                                         {"reminder_volume", "quiet"}}));
   assertAction(Action::Store, flow);
   TEST_ASSERT_FALSE(flow.values().remindersOn);
+  TEST_ASSERT_TRUE(flow.values().reminderVolume == Settings::ReminderVolume::Quiet);
   TEST_ASSERT_EQUAL(200, flow.values().thresholds.high);  // the earlier change is kept
   flow.setActive(flow.values());
   flow.stored(400000, true);
@@ -238,6 +240,7 @@ void test_page_shows_the_settings_in_effect_in_their_unit() {
   const std::string page = renderPage(openFlow(0, 1, device), {}, TOKEN, 1);
   for (const char *part : {"(mmol/L)", "name=low type=text required value='3,9'", "inputmode=decimal",
                            "<option value=off selected>", "<option value=low selected>", "<option value=180 selected>",
+                           "name=reminder_volume", "<option value=normal selected>",
                            "name=high_reminder_minutes type=number required value='120' min=0 max=300",
                            "name=night_start type=time required value='22:00'",
                            "name=idle_off_hours type=number required value='6' min=0 max=99"}) {

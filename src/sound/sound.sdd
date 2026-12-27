@@ -13,7 +13,9 @@ Must:
     BCLK on 9, WS on 45 and DOUT on 8, and GPIO 46 HIGH turns the speaker amplifier on.
   There are two beeps: a low one at 600 Hz and a high one at 2000 Hz. Each is three steady tones of 400 ms, separated
     by silent pauses of 264 ms, 66% of the tone length.
-  Beeps are played at a codec volume of 0 dB, register `0x32` set to `0xBF`.
+  Beeps are played at one of three codec volumes, set in register `0x32`: quiet at -12 dB (`0xA7`), normal at 0 dB
+    (`0xBF`) and loud at about +12 dB (`0xD8`). The volume is normal until another one is set.
+  A new volume applies at once, without a restart. When the codec does not take it, that is printed to serial.
   A beep plays outside the main loop, so the screen and touch stay responsive.
   The amplifier is on only around a beep, and stays on through its pauses.
   When the codec does not answer or its setup fails, the reason is printed to serial once and beeps do nothing.
@@ -28,12 +30,16 @@ Depends on:
 Exposes:
   @Sound.begin
   @Sound.beep
+  @Sound.setVolume
 
 Tasks:
   [x] #1 Play the low and the high beep.
   [x] #2 Check on the board that both beeps are audible, clearly different and free of clicks.
   [x] #3 Play each beep as three tones with pauses.
   [x] #4 Check on the board that both three-tone beeps are clearly audible, different and free of clicks.
+  [x] #5 Play the beeps at a volume that can be changed.
+  [x] #6 Check on the board that the three volumes are clearly different and that loud, which clips the tones, still
+    sounds acceptable.
 
 Done when:
   Both beeps have been checked on the board.

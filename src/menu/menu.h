@@ -22,7 +22,7 @@ class ConfigMenu {
   // A setting. Its value is a number: as in Settings::Adjustable, with enums and the switch as their number.
   enum class Item {
     VeryHigh, High, Low, VeryLow,
-    RemindersOn, HighReminder, LowReminder,
+    RemindersOn, HighReminder, LowReminder, ReminderVolume,
     Brightness, Rotation,
     NightStart, NightEnd, IdleOff,
     Unit, DexcomRegion, TimeZone,

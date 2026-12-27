@@ -46,6 +46,7 @@ void setValue(Settings::Adjustable &s, ConfigMenu::Item item, int16_t value) {
     case Item::RemindersOn: s.remindersOn = value != 0; break;
     case Item::HighReminder: s.highReminderMinutes = static_cast<uint16_t>(value); break;
     case Item::LowReminder: s.lowReminderMinutes = static_cast<uint16_t>(value); break;
+    case Item::ReminderVolume: s.reminderVolume = static_cast<Settings::ReminderVolume>(value); break;
     case Item::Brightness: s.brightness = static_cast<Settings::Brightness>(value); break;
     case Item::Rotation: s.rotation = static_cast<Settings::Rotation>(value); break;
     case Item::NightStart: s.nightStartMinute = static_cast<uint16_t>(value); break;
@@ -113,6 +114,7 @@ const char *ConfigMenu::name(Item item) {
     case Item::RemindersOn: return "Reminders";
     case Item::HighReminder: return "High after";
     case Item::LowReminder: return "Low after";
+    case Item::ReminderVolume: return "Volume";
     case Item::Brightness: return "Brightness";
     case Item::Rotation: return "Rotation";
     case Item::NightStart: return "Night from";
@@ -128,7 +130,7 @@ const char *ConfigMenu::name(Item item) {
 std::vector<ConfigMenu::Item> ConfigMenu::items(Group group) {
   switch (group) {
     case Group::Thresholds: return {Item::VeryHigh, Item::High, Item::Low, Item::VeryLow, Item::Unit};
-    case Group::Reminders: return {Item::RemindersOn, Item::HighReminder, Item::LowReminder};
+    case Group::Reminders: return {Item::RemindersOn, Item::HighReminder, Item::LowReminder, Item::ReminderVolume};
     case Group::Display: return {Item::Brightness, Item::Rotation};
     case Group::RegionTime: return {Item::DexcomRegion, Item::TimeZone};
     case Group::NightIdle: break;
@@ -140,6 +142,9 @@ std::vector<int16_t> ConfigMenu::choices(Item item) {
   auto number = [](auto value) { return static_cast<int16_t>(value); };
   switch (item) {
     case Item::RemindersOn: return {1, 0};
+    case Item::ReminderVolume:
+      return {number(Settings::ReminderVolume::Loud), number(Settings::ReminderVolume::Normal),
+              number(Settings::ReminderVolume::Quiet)};
     case Item::Brightness:
       return {number(Settings::Brightness::High), number(Settings::Brightness::Medium),
               number(Settings::Brightness::Low)};
@@ -170,6 +175,7 @@ int16_t ConfigMenu::valueOf(const Settings::Adjustable &s, Item item) {
     case Item::RemindersOn: return s.remindersOn ? 1 : 0;
     case Item::HighReminder: return static_cast<int16_t>(s.highReminderMinutes);
     case Item::LowReminder: return static_cast<int16_t>(s.lowReminderMinutes);
+    case Item::ReminderVolume: return static_cast<int16_t>(s.reminderVolume);
     case Item::Brightness: return static_cast<int16_t>(s.brightness);
     case Item::Rotation: return static_cast<int16_t>(s.rotation);
     case Item::NightStart: return static_cast<int16_t>(s.nightStartMinute);

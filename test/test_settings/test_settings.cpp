@@ -447,8 +447,8 @@ const Settings::Adjustable FILE_VALUES = Settings().adjustable();  // the defaul
 
 // Every setting differs from the file's.
 Settings::Adjustable savedValues() {
-  return {{55, 72, 200, 260}, false, 95, 0, Settings::Brightness::High, Settings::Rotation::UpsideDown, 0, 1439, 99,
-          GlucoseUnit::MgDl, Settings::Region::JP, "JST-9"};
+  return {{55, 72, 200, 260}, false, 95, 0, Settings::ReminderVolume::Quiet, Settings::Brightness::High,
+          Settings::Rotation::UpsideDown, 0, 1439, 99, GlucoseUnit::MgDl, Settings::Region::JP, "JST-9"};
 }
 
 std::vector<uint8_t> encode(Group group, const Settings::Adjustable &values) {
@@ -483,6 +483,31 @@ void test_a_stored_group_overrides_the_same_file_and_only_itself() {
 void test_the_threshold_record_keeps_its_format() {
   const std::vector<uint8_t> expected = {1, 0, 55, 0, 72, 0, 200, 0, 4, 1, 54, 0, 70, 0, 180, 0, 250, 0};
   TEST_ASSERT_TRUE(expected == encode(Group::Thresholds, savedValues()));
+}
+
+// Scenario: reminders stored before there was a volume
+void test_reminders_stored_without_a_volume_get_that_of_the_file() {
+  const std::vector<uint8_t> old = {1, 0, 0, 0, 95, 0, 0, 0, 1, 0, 120, 0, 30, 0};
+  for (auto volume : {Settings::ReminderVolume::Loud, Settings::ReminderVolume::Normal,
+                      Settings::ReminderVolume::Quiet}) {
+    Settings::Adjustable file = FILE_VALUES;
+    file.reminderVolume = volume;
+    Settings::Adjustable values = file;
+    TEST_ASSERT_TRUE(Settings::decodeStored(Group::Reminders, old, values, values));
+    TEST_ASSERT_FALSE(values.remindersOn);
+    TEST_ASSERT_EQUAL(95, values.highReminderMinutes);
+    TEST_ASSERT_EQUAL(0, values.lowReminderMinutes);
+    TEST_ASSERT_TRUE(values.reminderVolume == volume);
+  }
+  Settings::Adjustable edited = FILE_VALUES;
+  edited.lowReminderMinutes = 25;
+  assertRejected(Group::Reminders, old, edited);
+}
+
+void test_an_edited_volume_in_the_file_wins() {
+  Settings::Adjustable file = FILE_VALUES;
+  file.reminderVolume = Settings::ReminderVolume::Loud;
+  assertRejected(Group::Reminders, encode(Group::Reminders, savedValues()), file);
 }
 
 // Scenario: newer file edit wins
@@ -560,6 +585,9 @@ void test_invalid_stored_values_are_rejected() {
   auto record = encode(Group::Display, savedValues());
   record[2] = 3;  // no such brightness
   assertRejected(Group::Display, record);
+  record = encode(Group::Reminders, savedValues());
+  record[8] = 3;  // no such volume
+  assertRejected(Group::Reminders, record);
   record = encode(Group::Display, savedValues());
   record[4] = 3;  // no such rotation
   assertRejected(Group::Display, record);
@@ -612,9 +640,11 @@ void test_wrong_fields_change_nothing() {
   TEST_ASSERT_EQUAL_STRING("very_high is missing;",
                            problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "70"}, {"high", "170"}, {"unit", "mgdl"}}).c_str());
   TEST_ASSERT_EQUAL_STRING(
-      "reminders must be on or off;low_reminder_minutes must be a whole number of minutes from 0 to 300;",
+      "reminders must be on or off;low_reminder_minutes must be a whole number of minutes from 0 to 300;"
+      "reminder_volume must be loud, normal or quiet;",
       problems(Group::Reminders,
-               {{"reminders", ""}, {"high_reminder_minutes", "10"}, {"low_reminder_minutes", "301"}}).c_str());
+               {{"reminders", ""}, {"high_reminder_minutes", "10"}, {"low_reminder_minutes", "301"},
+                {"reminder_volume", "0"}}).c_str());
   TEST_ASSERT_EQUAL_STRING("rotation must be auto, 0 or 180;",
                            problems(Group::Display, {{"brightness", "high"}, {"rotation", "90"}}).c_str());
   TEST_ASSERT_EQUAL_STRING(
@@ -630,6 +660,22 @@ void test_the_reminder_switch_in_the_file() {
   TEST_ASSERT_EQUAL(60, off.settings.highReminderMinutes);
   TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "reminders=on\n").settings.remindersOn);
   TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "reminders=0\n"), "reminders", "must be on or off"));
+}
+
+void test_the_reminder_volume_in_the_file() {
+  using Volume = Settings::ReminderVolume;
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED).settings.reminderVolume == Volume::Normal);
+  const std::pair<const char *, Volume> all[] = {
+      {"loud", Volume::Loud}, {"normal", Volume::Normal}, {"quiet", Volume::Quiet}};
+  for (const auto &v : all) {
+    const SettingsResult r = Settings::parse(REQUIRED + "reminder_volume=" + v.first + "\n");
+    TEST_ASSERT_TRUE(r.status == SettingsStatus::Ok);
+    TEST_ASSERT_TRUE(r.settings.reminderVolume == v.second);
+  }
+  for (const char *bad : {"", "Loud", "off", "0"}) {
+    TEST_ASSERT_TRUE_MESSAGE(hasProblem(Settings::parse(REQUIRED + "reminder_volume=" + bad + "\n"), "reminder_volume",
+                                        "must be loud, normal or quiet"), bad);
+  }
 }
 
 void assertThresholds(const Settings::Thresholds &expected, const Settings::Thresholds &t) {
@@ -753,6 +799,8 @@ int main() {
   RUN_TEST(test_numbered_wifi_key_set_twice);
   RUN_TEST(test_a_stored_group_overrides_the_same_file_and_only_itself);
   RUN_TEST(test_the_threshold_record_keeps_its_format);
+  RUN_TEST(test_reminders_stored_without_a_volume_get_that_of_the_file);
+  RUN_TEST(test_an_edited_volume_in_the_file_wins);
   RUN_TEST(test_a_file_with_any_other_threshold_wins);
   RUN_TEST(test_a_file_edit_drops_only_its_own_group);
   RUN_TEST(test_a_changed_unit_drops_only_thresholds);
@@ -762,6 +810,7 @@ int main() {
   RUN_TEST(test_fields_are_read_back_as_written);
   RUN_TEST(test_wrong_fields_change_nothing);
   RUN_TEST(test_the_reminder_switch_in_the_file);
+  RUN_TEST(test_the_reminder_volume_in_the_file);
   RUN_TEST(test_a_changed_unit_converts_the_thresholds);
   RUN_TEST(test_every_conversion_of_valid_thresholds_is_valid);
   RUN_TEST(test_a_unit_changed_on_the_device_survives_a_restart);
