@@ -1000,9 +1000,9 @@ void test_changed_thresholds_apply_to_reminders() {
   GlucoseHistory h;
   addRun(h, 0, 120, 190);
   assertText("High for 2 h", remind(reminder, h, 120));
-  reminder.setThresholds({54, 70, 200, 250});
+  reminder.setThresholds({54, 70, 200, 250}, GlucoseUnit::MgDl);
   assertText("", remind(reminder, h, 120));
-  reminder.setThresholds({54, 70, 180, 250});
+  reminder.setThresholds({54, 70, 180, 250}, GlucoseUnit::MgDl);
   assertText("High for 2 h", remind(reminder, h, 120));
 }
 
@@ -1014,7 +1014,7 @@ void test_changed_thresholds_drop_a_start_older_than_the_history() {
     remind(reminder, h, m);
   }
   assertText("High for 8 h", remind(reminder, h, 480));
-  reminder.setThresholds({54, 70, 190, 250});
+  reminder.setThresholds({54, 70, 190, 250}, GlucoseUnit::MgDl);
   assertText("High for 5 h 55 min", remind(reminder, h, 480));
 }
 
@@ -1024,7 +1024,7 @@ void test_changed_thresholds_keep_an_ignore() {
   addRun(h, 0, 120, 220);
   assertText("High for 2 h", remind(reminder, h, 120));
   reminder.ignore();
-  reminder.setThresholds({54, 70, 190, 250});
+  reminder.setThresholds({54, 70, 190, 250}, GlucoseUnit::MgDl);
   addRun(h, 125, 125, 220);
   assertText("", remind(reminder, h, 125));
 }
@@ -1093,11 +1093,38 @@ void test_menu_values() {
   assertText("Auto|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Auto)));
   assertText("0|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Upright)));
   assertText("180|", text(Item::Rotation, static_cast<int>(Settings::Rotation::UpsideDown)));
+  assertText("mmol/L|", text(Item::Unit, static_cast<int>(GlucoseUnit::MmolL)));
+  assertText("Outside US|", text(Item::DexcomRegion, static_cast<int>(Settings::Region::OUS)));
+  assertText("Auto|", text(Item::TimeZone, 0));
+  assertText("London|", text(Item::TimeZone, 1));
+  assertText("Custom|", text(Item::TimeZone, ConfigMenu::OTHER_TIME_ZONE));
 }
 
 void test_printable_name() {
   TEST_ASSERT_EQUAL_STRING("Home Net #1", display::printableName("Home Net #1").c_str());
   TEST_ASSERT_EQUAL_STRING("Caf? ?", display::printableName("Caf\xC3\xA9 \xF0\x9F\x98\x80").c_str());
+}
+
+// Taps measured on the board: the target, and where the touch was reported.
+void test_touches_are_corrected_to_their_target() {
+  const display::Point taps[][2] = {{{62, 50}, {41, 48}},     {{184, 50}, {193, 53}},   {{62, 224}, {54, 247}},
+                                    {{184, 311}, {199, 344}}, {{306, 311}, {348, 369}}, {{62, 398}, {45, 438}},
+                                    {{306, 398}, {355, 446}}};
+  for (const auto &tap : taps) {
+    const display::Point p = display::aimedPoint(tap[1]);
+    TEST_ASSERT_INT16_WITHIN(20, tap[0].x, p.x);
+    TEST_ASSERT_INT16_WITHIN(20, tap[0].y, p.y);
+  }
+}
+
+// The lowest and outermost buttons stay in reach, although touches cannot be reported beyond the panel.
+void test_corrected_touches_reach_the_menu_buttons() {
+  ConfigMenu menu;
+  menu.open(0);
+  const display::Point corner = display::aimedPoint({display::PANEL_WIDTH - 1, display::PANEL_HEIGHT - 1});
+  const ConfigMenu::Button close = menu.buttons().back();
+  TEST_ASSERT_TRUE(corner.x >= close.x && corner.x < close.x + close.width);
+  TEST_ASSERT_TRUE(corner.y >= close.y + display::DRIFT_MAX && corner.y < close.y + close.height);
 }
 
 int main() {
@@ -1175,5 +1202,7 @@ int main() {
   RUN_TEST(test_changed_idle_timeout_starts_the_count_again);
   RUN_TEST(test_menu_values);
   RUN_TEST(test_printable_name);
+  RUN_TEST(test_touches_are_corrected_to_their_target);
+  RUN_TEST(test_corrected_touches_reach_the_menu_buttons);
   return UNITY_END();
 }

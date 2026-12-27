@@ -37,6 +37,9 @@ Must:
   User-visible text states that the device is not for treatment decisions, at least on the instructions screen shown
     until a settings file exists.
 
+  Every setting can be changed in the settings file, in the on-device menu and on the phone page. The only exceptions are
+    the Dexcom username and password, which are only in the settings file.
+
 Must not:
   Store Wi-Fi or Dexcom credentials in source code, build flags or version control.
   Send credentials or glucose data anywhere other than the configured Dexcom Share region.

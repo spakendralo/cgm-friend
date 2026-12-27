@@ -14,8 +14,10 @@ References:
   ../settings/settings.sdd
 
 Must:
-  The menu opens on the top page. It lists the groups `Thresholds`, `Reminders`, `Display` and `Night & idle` and then
-    `Phone setup`, with the buttons `Reset` and `Close` below them.
+  The menu opens on the top page. It lists the groups `Thresholds`, `Reminders`, `Display` and `Night & idle`, then
+    `Phone setup`, the group `Region & time`, `Wi-Fi` and `Reset`, with the button `Close` below them.
+  A list with more than 5 rows is shown in parts of 5. The button `More` leads to the next part, and from the last one
+    back to the first.
   `Phone setup` opens the setup page and reports that web setup is to start. The page has only the button `Close`, which
     closes the menu and reports that setup is to stop. The 60 s timeout does not apply to it. Settings changed on the
     phone leave it open. When setup ends by itself, the menu closes. The setup page can also be opened from outside the
@@ -23,14 +25,31 @@ Must:
   Tapping a group opens its page, which lists the group's settings with their active values and a `Back` button to the
     top page.
   `Thresholds` lists the four thresholds from the highest to the lowest, named `Very high`, `High`, `Low` and
-    `Very low`.
+    `Very low`, and then `Unit`.
   `Reminders` lists `Reminders`, the switch for all reminders, `High after` and `Low after`, the two limits.
   `Display` lists `Brightness`, the starting level, and `Rotation`.
   `Night & idle` lists `Night from`, `Night until` and `Off after`, the idle timeout.
+  `Region & time` lists `Dexcom`, the region, and `Time zone`.
   Tapping a threshold, a limit, a night time or the idle timeout opens its editor, which shows its name, its value and
     the buttons `-`, `+`, `Cancel` and `Save`.
-  Tapping the reminder switch, the brightness or the rotation opens a page with one button per choice and `Cancel`.
-    Tapping a choice saves it.
+  Tapping the unit, the reminder switch, the brightness, the rotation, the region or the time zone opens a page with one
+    button per choice and `Cancel`. Tapping a choice saves it.
+  Saving another unit converts the thresholds with it, by the rules of @Settings.
+  The choices of the time zone are `Auto`, the zones of @TimeZone.common and `Other`, which opens the text editor for a
+    POSIX TZ string. It starts with the active string.
+  `Wi-Fi` lists `Add network` and the known networks. Tapping a network opens its page, with `Forget` and `Back` for an
+    added one, and only `Back` for one of the settings file.
+  `Add network` reports that networks are to be looked for, and then lists the visible ones and `Other`, for a name to
+    type. A network with a password, or a typed name, leads to the text editor for the password. The network is then
+    reported to be tested.
+  The page of a test shows that it runs, then its result. A network that passed is saved. After a failed test, `Save`
+    reports the network to be saved without a test, and `Cancel` returns to `Wi-Fi`.
+  A new name while 5 networks are already added is refused with the reason before a password is asked for.
+  The text editor types a character with two taps: one on the key of its group, such as `abc`, and one on the character.
+    Digits take one tap. Other keys delete the last character and switch between small letters, capital letters, digits
+    and symbols. All printable ASCII characters can be typed.
+  A typed password is shown as one `*` per character, except the last one typed, until the next touch of a key.
+  `Save` in the text editor refuses a text that @Settings would not accept, with the reason, and keeps what was typed.
   `-` and `+` change a threshold by `1` mg/dL or `0,1` mmol/L, a reminder limit by `5` minutes, a night time by `15`
     minutes and the idle timeout by `1` hour. A limit or night time between two steps, as the settings file may give
     it, moves to the next step.
@@ -43,6 +62,7 @@ Must:
   A night time continues across midnight and skips the value of the other night time, so the two always differ.
   `Save` reports the changed group to be stored and returns to the group's page. `Cancel` returns to that page and drops
     the change. Saving an unchanged value or choice does the same as `Cancel`.
+  A typed password is dropped when its network is saved, refused or left, and when the menu closes.
   When storing fails, the page that asked for it stays open and says so, and the active settings are unchanged.
   `Reset` opens a confirmation page that names the groups whose active settings differ from the settings file, and the
     added Wi-Fi networks when there are any, with the buttons `Cancel` and `Reset`. Only its `Reset` reports that all
@@ -51,13 +71,15 @@ Must:
     unsaved change.
   A touch beside the buttons, a swipe and a touch with two fingers do nothing in the menu, other than starting the 60 s
     again.
-  List rows and buttons are at least 160 px wide and 60 px high, and at least 8 px apart.
+  List rows and buttons are at least 160 px wide and 60 px high, and the keys of the text editor at least 112 px wide and
+    60 px high. All are at least 8 px apart.
   Time comparisons stay correct when `millis()` wraps around.
   The menu builds and runs on the host, without display or touch code.
 
 Depends on:
   @Settings
   @GlucoseUnit
+  @TimeZone
 
 Exposes:
   @ConfigMenu
@@ -69,9 +91,12 @@ Tasks:
   [x] #4 Check on the board that the group pages, the choices and the time editor are easy to read and use.
   [x] #5 Open the setup page.
   [ ] #6 Check on the board that the top page's lower rows are still easy to hit.
+  [x] #7 Add the unit, the region, the time zone and Wi-Fi networks, with a text editor.
+  [ ] #8 Check on the board that a Wi-Fi password can be typed without trouble, and that a network can be added and
+    forgotten.
 
 Done when:
-  The pages, value limits, repeating, choices, saving, reset, the setup page and the timeout are covered by native tests that pass with
+  The pages, value limits, repeating, choices, lists in parts, the text editor, Wi-Fi networks, saving, reset, the setup page and the timeout are covered by native tests that pass with
     `pio test -e native`.
 
 Scenario: change a threshold
@@ -110,6 +135,22 @@ Scenario: night times differ
   Given `night_start` is `22:00` and `night_end` is `22:30`
   When the person taps `+` twice in the editor of `Night from`
   Then the value is `22:45`
+
+Scenario: change the unit
+  Given the unit is mg/dL and `high` is `180`
+  When the person opens `Thresholds`, taps `Unit` and taps `mmol/L`
+  Then thresholds in mmol/L with `high` at `10,0` are reported to be stored
+
+Scenario: type a password
+  Given the text editor for a Wi-Fi password is empty
+  When the person taps `abc`, `b`, `123` and `7`
+  Then the text is `b7` and is shown as `*7`
+
+Scenario: add a network on the device
+  Given the visible networks are listed
+  When the person taps `Hotel`, types its password and taps `Save`
+  Then `Hotel` is reported to be tested
+  And after a failed test nothing is saved until `Save` is tapped
 
 Scenario: reset needs confirmation
   Given stored thresholds and night hours are in effect

@@ -34,8 +34,11 @@ Must:
   Settings saved or reset in the menu, which the display module reports, or through @WebSetup are first stored or cleared
     through @Settings and then given to the display, the orientation module and the setup page, so they apply without a
     restart. Whoever asked is told when storing failed.
+  A changed Dexcom region is given to the Dexcom client, which uses it without a restart.
+  Networks looked for, tested, saved or forgotten in the menu go through @WifiConnection and @Settings like those of
+    @WebSetup. The radio is given back as soon as a search or a test ends or the menu leaves its page.
   The networks in use are those of the settings file together with the ones added on the device. Networks saved or
-    forgotten through @WebSetup are first stored through @Settings and then given to the Wi-Fi connection and the setup
+    forgotten in the menu or through @WebSetup are first stored through @Settings and then given to the Wi-Fi connection and the setup
     page, so they apply without a restart. Whoever asked is told when storing failed.
   Web setup starts when the menu asks for it, and at startup when no network is known. It never starts otherwise.
   After a minute offline, the connection problem on the glucose screen says that two fingers lead to the phone setup.

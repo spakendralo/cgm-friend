@@ -1,5 +1,7 @@
 #include "display.h"
 
+#include <cmath>
+
 #include <cstdio>
 
 namespace display {
@@ -221,8 +223,9 @@ void Reminder::setLimits(bool on, uint16_t highMinutes, uint16_t lowMinutes) {
   sound_ = ReminderSound::None;
 }
 
-void Reminder::setThresholds(const Settings::Thresholds &thresholds) {
+void Reminder::setThresholds(const Settings::Thresholds &thresholds, GlucoseUnit unit) {
   thresholds_ = thresholds;
+  unit_ = unit;
   side_ = Side::None;  // the known start was judged by the old thresholds
 }
 
@@ -355,6 +358,19 @@ MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit) {
         case Settings::Rotation::UpsideDown: break;
       }
       return {"180", ""};
+    case Item::Unit: return {static_cast<GlucoseUnit>(value) == GlucoseUnit::MmolL ? "mmol/L" : "mg/dL", ""};
+    case Item::DexcomRegion:
+      switch (static_cast<Settings::Region>(value)) {
+        case Settings::Region::US: return {"US", ""};
+        case Settings::Region::OUS: return {"Outside US", ""};
+        case Settings::Region::JP: break;
+      }
+      return {"Japan", ""};
+    case Item::TimeZone:
+      if (value == ConfigMenu::OTHER_TIME_ZONE) {
+        return {"Custom", ""};
+      }
+      return {value == 0 ? "Auto" : TimeZone::common()[static_cast<size_t>(value - 1)].name, ""};
   }
   return {};
 }
@@ -390,6 +406,11 @@ Point turnTouch(int16_t x, int16_t y, bool upsideDown) {
     return {x, y};
   }
   return {static_cast<int16_t>(PANEL_WIDTH - 1 - x), static_cast<int16_t>(PANEL_HEIGHT - 1 - y)};
+}
+
+Point aimedPoint(Point touched) {
+  return {static_cast<int16_t>(std::lround(25.9 + 0.808 * touched.x)),
+          static_cast<int16_t>(std::lround(17.1 + 0.844 * touched.y))};
 }
 
 bool hasSecondFinger(const uint8_t (&registers)[SECOND_FINGER_BYTES]) {
@@ -529,7 +550,6 @@ ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset 
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <cstring>
 #include <functional>
 
@@ -615,6 +635,7 @@ constexpr int16_t MENU_UNIT_BASELINE = 192;
 constexpr int16_t MENU_MESSAGE_BASELINE = 348;  // between the content and the bottom buttons
 constexpr int16_t MENU_TEXT_X = 28;
 constexpr int16_t LIST_TITLE_BASELINE = 31;     // above the five rows of the top page
+constexpr int16_t TEXT_BASELINE = 80;           // what is typed, above the keys
 constexpr int16_t QR_TOP = 42;
 constexpr int16_t QR_SIZE = 260;                // at most, with the margin
 constexpr int16_t QR_MARGIN = 4;                // modules
@@ -785,14 +806,17 @@ bool GlucoseScreen::begin() {
 
 void GlucoseScreen::applySettings(const Settings &settings, const Settings::Adjustable &file) {
   adjustable_ = settings.adjustable();
-  menu_.begin(settings.unit, adjustable_, file);
+  menu_.begin(adjustable_, file);
   unit_ = settings.unit;
-  hasZone_ = settings.hasTimeZone;
-  zone_ = settings.timeZone;
+  setZone(settings.timeZoneText);
   idle_.begin(settings.idleOffHours, millis());
   reminder_.begin(settings);
   setBrightnessIndex(display::brightnessStart(settings.brightness));
   shownKey_.clear();
+}
+
+void GlucoseScreen::setZone(const std::string &text) {
+  hasZone_ = !text.empty() && TimeZone::parse(text, zone_);
 }
 
 void GlucoseScreen::setAdjustable(const Settings::Adjustable &values) {
@@ -800,7 +824,11 @@ void GlucoseScreen::setAdjustable(const Settings::Adjustable &values) {
   adjustable_ = values;
   // Only what changed is applied, because each of these starts something again.
   if (!Settings::sameGroup(Settings::Group::Thresholds, old, values)) {
-    reminder_.setThresholds(values.thresholds);
+    unit_ = values.unit;
+    reminder_.setThresholds(values.thresholds, unit_);
+  }
+  if (values.timeZoneText != old.timeZoneText) {
+    setZone(values.timeZoneText);
   }
   if (!Settings::sameGroup(Settings::Group::Reminders, old, values)) {
     reminder_.setLimits(values.remindersOn, values.highReminderMinutes, values.lowReminderMinutes);
@@ -813,6 +841,21 @@ void GlucoseScreen::setAdjustable(const Settings::Adjustable &values) {
   }
   menu_.setActive(values);
   shownKey_.clear();  // the thresholds are not in the key
+  showMenuOrReading();
+}
+
+void GlucoseScreen::menuRequestDone() {
+  menu_.requestDone();
+  showMenuOrReading();
+}
+
+void GlucoseScreen::setFoundNetworks(const std::vector<ConfigMenu::FoundNetwork> &found) {
+  menu_.setFoundNetworks(found);
+  showMenuOrReading();
+}
+
+void GlucoseScreen::networkTested(bool ok, const std::string &reason) {
+  menu_.networkTested(ok, reason);
   showMenuOrReading();
 }
 
@@ -947,7 +990,7 @@ void GlucoseScreen::poll() {
   if (pressed) {
     const TouchPoint &p = points.getPoint(0);
     const display::Point turned =
-        display::turnTouch(static_cast<int16_t>(p.x), static_cast<int16_t>(p.y), upsideDown_);
+        display::aimedPoint(display::turnTouch(static_cast<int16_t>(p.x), static_cast<int16_t>(p.y), upsideDown_));
     touchLastX_ = turned.x;
     touchLastY_ = turned.y;
     if (!wasPressed_) {
@@ -1270,6 +1313,104 @@ void GlucoseScreen::drawWebSetup() {
   }
 }
 
+std::string GlucoseScreen::fitted(const std::string &text, const uint8_t *font, int16_t width, bool keepEnd) {
+  std::string shown = text;
+  while (!shown.empty() && textWidth(keepEnd || shown.size() == text.size() ? shown : shown + "...", font) > width) {
+    shown.erase(keepEnd ? 0 : shown.size() - 1, 1);
+  }
+  return keepEnd || shown.size() == text.size() ? shown : shown + "...";
+}
+
+// The test of a network, or its result.
+void GlucoseScreen::drawJoin() {
+  using State = ConfigMenu::JoinState;
+  const State state = menu_.joinState();
+  const char *title = state == State::Running ? "Connecting..." : state == State::Passed ? "Connected" : "Not connected";
+  drawCentered(title, FONT_LARGE, MENU_TITLE_BASELINE, state == State::Failed ? COLOR_RED : COLOR_WHITE);
+  int16_t y = drawWrapped(display::printableName(menu_.networkName()), FONT_LARGE, LINE_LARGE, 100, COLOR_WHITE) + 10;
+  if (state == State::Passed) {
+    drawWrapped("The network is saved.", FONT_MEDIUM, DETAIL_LINE + 4, y, COLOR_MUTED);
+  } else if (state == State::Failed) {
+    y = drawWrapped(menu_.joinReason(), FONT_MEDIUM, DETAIL_LINE + 4, y, COLOR_WHITE) + 10;
+    drawWrapped("Save it without a test?", FONT_MEDIUM, DETAIL_LINE + 4, y, COLOR_MUTED);
+  }
+}
+
+// Everything on a page of the menu but its buttons.
+void GlucoseScreen::drawMenuHead(const std::vector<ConfigMenu::Group> &changed) {
+  using Page = ConfigMenu::Page;
+  using TextKind = ConfigMenu::TextKind;
+  const Page page = menu_.page();
+  const bool low = menu_.isList() || page == Page::Text;
+  auto title = [&](const std::string &text, uint16_t color = COLOR_WHITE) {
+    // Where the rows leave no other place, what went wrong takes the place of the title.
+    if (!menu_.problem().empty()) {
+      drawCentered(menu_.problem(), FONT_SMALL, LIST_TITLE_BASELINE, COLOR_RED);
+    } else if (low && menu_.failed()) {
+      drawCentered("Could not save", FONT_LARGE, LIST_TITLE_BASELINE, COLOR_RED);
+    } else {
+      drawCentered(text, FONT_LARGE, low ? LIST_TITLE_BASELINE : MENU_TITLE_BASELINE, color);
+    }
+  };
+  switch (page) {
+    case Page::Closed:
+    case Page::Top: title("Settings"); break;
+    case Page::PhoneSetup: drawWebSetup(); break;
+    case Page::Group: title(ConfigMenu::name(menu_.group())); break;
+    case Page::Editor: {
+      title(ConfigMenu::name(menu_.edited()), itemColor(menu_.edited()));
+      const display::MenuValue v = display::menuValue(menu_.edited(), menu_.editedValue(), unit_);
+      // The font of large values has no letters, for `Off`.
+      const bool digits = std::isdigit(static_cast<unsigned char>(v.value[0])) != 0;
+      drawCentered(v.value, digits ? FONT_VALUE : FONT_HEADING, MENU_VALUE_BASELINE, COLOR_WHITE);
+      if (!v.unit.empty()) {
+        drawCentered(v.unit, FONT_MEDIUM, MENU_UNIT_BASELINE, COLOR_MUTED);
+      }
+      break;
+    }
+    case Page::Choices: title(ConfigMenu::name(menu_.edited())); break;
+    case Page::ConfirmReset: {
+      title("Reset settings?");
+      const bool forgets = menu_.hasAddedNetworks();
+      drawCentered(changed.empty() && !forgets ? "Nothing changed on the device" : "Back to dexcom-friend.cfg:", FONT_MEDIUM,
+                   90, COLOR_MUTED);
+      int16_t baseline = 132;
+      for (ConfigMenu::Group group : changed) {
+        drawCentered(ConfigMenu::name(group), FONT_LARGE, baseline, COLOR_WHITE);
+        baseline += 36;
+      }
+      if (forgets) {
+        drawCentered("Added Wi-Fi networks", FONT_LARGE, baseline, COLOR_WHITE);
+      }
+      break;
+    }
+    case Page::Wifi: title("Wi-Fi"); break;
+    case Page::Found: title(menu_.isSearching() ? "Searching..." : "Choose a network"); break;
+    case Page::Network: {
+      title("Wi-Fi network");
+      const int16_t y =
+          drawWrapped(display::printableName(menu_.networkName()), FONT_LARGE, LINE_LARGE, 100, COLOR_WHITE) + 10;
+      drawWrapped(menu_.isNetworkFromFile() ? "From dexcom-friend.cfg. It can only be removed there." : "Added on the device.",
+                  FONT_MEDIUM, DETAIL_LINE + 4, y, COLOR_MUTED);
+      break;
+    }
+    case Page::Join: drawJoin(); break;
+    case Page::Text:
+      title(menu_.textKind() == TextKind::NetworkName ? "Network name"
+            : menu_.textKind() == TextKind::Password  ? "Password"
+                                                      : "Time zone");
+      drawCentered(fitted(display::printableName(menu_.shownText()) + "_", FONT_LARGE, WIDTH - 2 * MARGIN, true),
+                   FONT_LARGE, TEXT_BASELINE, COLOR_WHITE);
+      break;
+  }
+  if (menu_.failed() && !low) {
+    const char *text = page == Page::ConfirmReset ? "Could not reset"
+                       : page == Page::Network    ? "Could not forget"
+                                                  : "Could not save";
+    drawCentered(text, FONT_MEDIUM, MENU_MESSAGE_BASELINE, COLOR_RED);
+  }
+}
+
 void GlucoseScreen::drawMenu() {
   if (!ready_) {
     return;
@@ -1306,50 +1447,22 @@ void GlucoseScreen::drawMenu() {
   if (page == Page::PhoneSetup) {
     key += "|" + webSetup_.qrText + "|" + webSetup_.title + "|" + webSetup_.message;
   }
+  key += "|" + menu_.problem() + "|" + menu_.networkName() + (menu_.isSearching() ? "|searching" : "");
+  if (page == Page::Text) {
+    key += "|" + menu_.shownText();
+  }
+  if (page == Page::Join) {
+    key += "|" + std::to_string(static_cast<int>(menu_.joinState())) + menu_.joinReason();
+  }
+  for (const ConfigMenu::Button &b : buttons) {
+    key += "|" + std::to_string(static_cast<int>(b.action)) + ":" + std::to_string(b.choice) + b.label;
+  }
   if (key == shownKey_) {
     return;
   }
 
   canvas_->fillScreen(COLOR_BLACK);
-  switch (page) {
-    case Page::Closed:
-    case Page::Top: drawCentered("Settings", FONT_LARGE, LIST_TITLE_BASELINE, COLOR_WHITE); break;
-    case Page::PhoneSetup: drawWebSetup(); break;
-    case Page::Group:
-      drawCentered(ConfigMenu::name(menu_.group()), FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
-      break;
-    case Page::Editor: {
-      drawCentered(ConfigMenu::name(menu_.edited()), FONT_LARGE, MENU_TITLE_BASELINE, itemColor(menu_.edited()));
-      const display::MenuValue v = display::menuValue(menu_.edited(), menu_.editedValue(), unit_);
-      // The font of large values has no letters, for `Off`.
-      const bool digits = std::isdigit(static_cast<unsigned char>(v.value[0])) != 0;
-      drawCentered(v.value, digits ? FONT_VALUE : FONT_HEADING, MENU_VALUE_BASELINE, COLOR_WHITE);
-      if (!v.unit.empty()) {
-        drawCentered(v.unit, FONT_MEDIUM, MENU_UNIT_BASELINE, COLOR_MUTED);
-      }
-      break;
-    }
-    case Page::Choices:
-      drawCentered(ConfigMenu::name(menu_.edited()), FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
-      break;
-    case Page::ConfirmReset: {
-      drawCentered("Reset settings?", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
-      drawCentered(changed.empty() && !forgets ? "Nothing changed on the device" : "Back to dexcom-friend.cfg:", FONT_MEDIUM, 90,
-                   COLOR_MUTED);
-      int16_t baseline = 136;
-      for (ConfigMenu::Group group : changed) {
-        drawCentered(ConfigMenu::name(group), FONT_LARGE, baseline, COLOR_WHITE);
-        baseline += 42;
-      }
-      if (forgets) {
-        drawCentered("Added Wi-Fi networks", FONT_LARGE, baseline, COLOR_WHITE);
-      }
-      break;
-    }
-  }
-  if (menu_.failed()) {
-    drawCentered(confirm ? "Could not reset" : "Could not save", FONT_MEDIUM, MENU_MESSAGE_BASELINE, COLOR_RED);
-  }
+  drawMenuHead(changed);
 
   for (const ConfigMenu::Button &b : buttons) {
     const bool chosen = b.action == Action::Choose && b.choice == ConfigMenu::valueOf(menu_.active(), b.item);
@@ -1361,10 +1474,14 @@ void GlucoseScreen::drawMenu() {
       case Action::Edit: {
         // The setting's name on the left and its value on the right.
         const std::string value = activeText(b.item);
-        const int16_t w = textWidth(value, FONT_LARGE);
+        const int16_t space = WIDTH - 2 * MENU_TEXT_X - textWidth(ConfigMenu::name(b.item), FONT_LARGE) - 12;
+        const uint8_t *valueFont = textWidth(value, FONT_LARGE) <= space ? FONT_LARGE : FONT_MEDIUM;
+        const int16_t w = textWidth(value, valueFont);
+        canvas_->setFont(FONT_LARGE);
         canvas_->setTextColor(itemColor(b.item));
         canvas_->setCursor(MENU_TEXT_X, centerY + 12);
         canvas_->print(ConfigMenu::name(b.item));
+        canvas_->setFont(valueFont);
         canvas_->setCursor(WIDTH - MENU_TEXT_X - w, centerY + 12);
         canvas_->print(value.c_str());
         break;
@@ -1379,7 +1496,19 @@ void GlucoseScreen::drawMenu() {
         break;
       }
       case Action::OpenGroup: label = ConfigMenu::name(b.group); break;
-      case Action::Choose: label = display::menuValue(b.item, b.choice, unit_).value; break;
+      case Action::Choose:
+        label = b.item == ConfigMenu::Item::TimeZone && b.choice == ConfigMenu::OTHER_TIME_ZONE
+                    ? "Other"
+                    : display::menuValue(b.item, b.choice, unit_).value;
+        break;
+      case Action::More: label = "More"; break;
+      case Action::OpenWifi: label = "Wi-Fi"; break;
+      case Action::AddNetwork: label = "Add network"; break;
+      case Action::OtherNetwork: label = "Other"; break;
+      case Action::Forget: label = "Forget"; break;
+      case Action::OpenNetwork:
+      case Action::PickNetwork: label = display::printableName(b.label); break;
+      case Action::Key: label = b.label; break;
       case Action::Back: label = "Back"; break;
       case Action::Cancel: label = "Cancel"; break;
       case Action::Save: label = "Save"; break;
@@ -1389,7 +1518,11 @@ void GlucoseScreen::drawMenu() {
       case Action::None: break;
     }
     if (!label.empty()) {
-      const int16_t w = textWidth(label, FONT_LARGE);
+      const int16_t space = b.width - 16;
+      const uint8_t *font = textWidth(label, FONT_LARGE) <= space ? FONT_LARGE : FONT_MEDIUM;
+      label = fitted(label, font, space);
+      const int16_t w = textWidth(label, font);
+      canvas_->setFont(font);
       canvas_->setTextColor(COLOR_WHITE);
       canvas_->setCursor(centerX - w / 2, centerY + 12);
       canvas_->print(label.c_str());

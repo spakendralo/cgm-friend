@@ -16,19 +16,22 @@ Must:
     urgent low, low, high and very high thresholds, brightness, time zone, night hours, the idle timeout, the
     screen rotation and the reminder limits.
   Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
-  The owner changes settings by editing that file on a computer. These groups can also be changed on the device:
-    the four thresholds; the reminder limits with a switch for all reminders; brightness and rotation; night hours and
-    the idle timeout.
+  The owner changes settings by editing that file on a computer. All settings but the
+    Dexcom username and password can also be changed on the device, in these groups: the unit with the four thresholds;
+    the reminder limits with a switch for all reminders; brightness and rotation; night hours and the idle timeout; the
+    Dexcom region and the time zone. Wi-Fi networks are added on the device apart from the groups.
   The settings of each of these groups can be written as text and read back, for the setup page, in the form and by the
     rules of the settings file. A missing or invalid one is reported by its key name and leaves the whole group unchanged.
-    The reminder switch is `reminders` there, with `on` or `off`.
-  The reminder switch exists only on the device and has no key in the file. It is on unless it was stored as off.
+  Thresholds written for the setup page are in the unit in effect, also when the `unit` read with them differs. They are
+    then converted to the new unit.
+  A changed unit converts the thresholds, rounded to a whole mg/dL or to one decimal place in mmol/L. Converted
+    thresholds stay valid: they are moved by the least needed to lie in the range and increase.
   Settings are read once at startup. A changed file takes effect after a restart.
   Each line is `key=value`. The value is everything after the first `=`, with surrounding whitespace removed.
   A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
   Keys: `wifi_ssid`, `wifi_password`, `wifi_ssid_N` and `wifi_password_N` for N from 2 to 5, `dexcom_username`, `dexcom_password`, `dexcom_region` (`us`, `ous` or `jp`),
     `unit` (`mgdl` or `mmol`), `urgent_low`, `low`, `high`, `very_high`, `brightness`, `timezone`, `night_start`,
-    `night_end`, `idle_off_hours`, `rotation`, `high_reminder_minutes`, `low_reminder_minutes`.
+    `night_end`, `idle_off_hours`, `rotation`, `reminders`, `high_reminder_minutes`, `low_reminder_minutes`.
   `wifi_ssid` / `wifi_password` is network 1. `wifi_ssid_N` / `wifi_password_N` add network N, for N from 2 to 5.
     Numbers may be skipped, for example networks 1, 2 and 4. The networks are listed in order of their number.
   An SSID is 1 to 32 characters. A Wi-Fi password is empty, for an open network, or 8 to 64 characters.
@@ -40,13 +43,15 @@ Must:
     point, for example `3,9` or `3.9`.
   Missing thresholds default to the values for the chosen unit, listed below.
   `brightness` is the starting level of the brightness cycle: `high`, `medium` or `low`. `off` is not allowed.
-  `timezone` is a POSIX TZ string as accepted by @TimeZone.parse, for example `CET-1CEST,M3.5.0,M10.5.0/3`. When it
-    is missing, no time zone is set and local time comes from the Dexcom readings instead.
+  `timezone` is a POSIX TZ string as accepted by @TimeZone.parse, for example `CET-1CEST,M3.5.0,M10.5.0/3`, of at most
+    64 characters, or `auto`. With `auto`, or when it is missing, no time zone is set and local time comes from the
+    Dexcom readings instead.
   `night_start` and `night_end` are local times as `HH:MM` in 24-hour format, from `00:00` to `23:59`; the hour may
     have one digit, as in `7:00`. They must differ.
   `idle_off_hours` is a whole number of hours from `0` to `99`.
   `rotation` is `auto`, `0` or `180`. `auto` follows the motion sensor; `0` and `180` fix the picture upright or
     upside down.
+  `reminders` is `on` or `off`. `off` turns off all reminders and keeps their limits.
   `high_reminder_minutes` and `low_reminder_minutes` are whole numbers of minutes from `0` to `300`. `0` turns that
     reminder off.
   `dexcom_username` and `dexcom_password` are required. All Wi-Fi keys are optional. The other keys fall back to the
@@ -58,12 +63,14 @@ Must:
   A missing required key, an unknown key or an invalid value is reported on the screen by key name.
   A line with no `=` is reported by its line number, without its text, because it may be a mistyped password.
   Each group is stored as one complete record of its own, with a format version and the values the settings file gave
-    for that group when it was stored. The record of the thresholds also has the unit. A power loss leaves either the
+    for that group when it was stored. The record of the thresholds also has the unit of the stored values and that of the
+    file. A power loss leaves either the
     old or the new record.
-  Thresholds stored by earlier firmware, version `1` under the NVS key `thresholds`, stay in effect.
+  Thresholds stored by earlier firmware, version `1` under the NVS key `thresholds`, stay in effect. Version `1` is for
+    thresholds in the unit of the file, and version `2` for thresholds in the other unit.
   At startup, a stored group replaces that of a valid settings file only when it is complete, valid by the rules above,
     of a known format version, and stored under the same file values as the file gives now, for thresholds also under the
-    same unit. Otherwise the file wins for that group and its record is cleared; the other groups are not affected. File
+    same unit of the file. Otherwise the file wins for that group and its record is cleared; the other groups are not affected. File
     values are compared after defaults are filled in.
   Without a valid settings file, stored settings are neither used nor cleared.
   Clearing removes the records of all groups and the added Wi-Fi networks at once.
@@ -95,6 +102,7 @@ Exposes:
   @Settings.fields
   @Settings.readFields
   @Settings.changedGroups
+  @Settings.withUnit
   @Settings.applyStored
   @Settings.store
   @Settings.clearStored
@@ -116,6 +124,8 @@ Tasks:
   [x] #9 Store reminders, brightness and rotation, and night hours and the idle timeout in NVS as groups of their own.
   [x] #10 Store Wi-Fi networks added on the device, and make the Wi-Fi keys optional.
   [x] #11 Write and read the groups as text for the setup page.
+  [x] #12 Read the optional `reminders` key.
+  [x] #13 Store the unit with the thresholds, and the region with the time zone.
 
 Done when:
   The parsing and validation rules and the check of stored groups are covered by native tests that pass with `pio test -e native`.
@@ -146,7 +156,18 @@ Scenario: network in the file and added on the device
   And `Home` was added on the device with another password, and `Hotel` as well
   Then the networks in use are `Home` with the added password, `Office` and `Hotel`
 
-Scenario: unit changed
+Scenario: unit changed on the device
+  Given the file has `unit=mgdl` and thresholds of `54`, `70`, `180` and `250`
+  When the unit is changed to mmol/L on the device
+  Then the thresholds in effect are `3,0`, `3,9`, `10,0` and `13,9`
+  And they still are after a restart with the same file
+
+Scenario: thresholds too close for the other unit
+  Given the thresholds `70` and `71` in mg/dL, which are both `3,9` in mmol/L
+  When the unit is changed to mmol/L
+  Then they are `3,9` and `4,0`
+
+Scenario: unit changed in the file
   Given thresholds were stored in mg/dL
   When the device starts with a file that has `unit=mmol`
   Then the thresholds are those of the file, in mmol/L, and the stored ones are cleared
@@ -159,6 +180,8 @@ Example:
   default night hours: `night_start=22:00`, `night_end=07:00`
   default idle timeout: `idle_off_hours=6`
   default rotation: `rotation=auto`
+  default reminder switch: `reminders=on`
+  default time zone: `timezone=auto`
   default reminder limits: `high_reminder_minutes=120`, `low_reminder_minutes=30`
   default thresholds with `unit=mgdl`: urgent low `54`, low `70`, high `180`, very high `250`
   default thresholds with `unit=mmol`: urgent low `3,0`, low `3,9`, high `10,0`, very high `13,9`
@@ -190,6 +213,8 @@ Example: settings file
   night_end=07:00
   # optional: auto follows how the device stands, 0 or 180 fixes the picture
   rotation=auto
+  # optional: on or off, for all reminders
+  reminders=on
   # optional: remind after this many minutes above high or below low, 0 to never
   high_reminder_minutes=120
   low_reminder_minutes=30

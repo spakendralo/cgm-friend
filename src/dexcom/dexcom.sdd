@@ -18,7 +18,8 @@ Owns:
 Must:
   Login uses the publisher account: the person wearing the sensor, with sharing on and at least one follower.
   Login uses a Dexcom username. Email and phone-number logins are not required.
-  The region is configurable as `US`, `OUS` (outside US) or `JP`, each with its own server.
+  The region is configurable as `US`, `OUS` (outside US) or `JP`, each with its own server. It can change while the
+    client runs. The client then logs in to the new region at once, also after a rejected login.
   The latest reading is fetched about every 5 minutes, timed from the last reading's timestamp, not a fixed timer.
   Each fetch asks for the newest 72 readings of the last 24 hours and replaces @GlucoseHistory with them, so a gap
     after an outage is filled at the next successful fetch.
@@ -29,7 +30,7 @@ Must:
   Every failure is reported as a @DexcomError with a short, human-readable reason.
   All requests use HTTPS with certificate validation against the pinned Google Trust Services roots R1 to R4.
   No request is sent until the clock has been set, because certificate validation needs the date.
-  A rejected login, including a locked account, stops all further logins until restart, and its error stays
+  A rejected login, including a locked account, stops all further logins until restart or a changed region, and its error stays
     available for the screen.
   Network requests run outside the main loop, so a slow server never blocks the screen or touch.
   While the client runs, including while it waits or has stopped logging in, it records a heartbeat at least every
@@ -50,6 +51,7 @@ Exposes:
   @DexcomShareClient.begin
   @DexcomShareClient.poll
   @DexcomShareClient.latest
+  @DexcomShareClient.setRegion
   @DexcomShareClient.isResponsive
   @DexcomShareClient.simulateHang
 
@@ -73,6 +75,8 @@ Tasks:
   [x] #6 Fetch the newest 72 readings, enough for the 6-hour graph.
   [x] #7 Keep the UTC offset of each reading for the clock.
   [x] #8 Check on the board, in the serial log, that the `DT` offset of real readings is the wearer's local time.
+  [x] #9 Change the region while running.
+  [ ] #10 Check on the board that a wrong region, corrected in the menu, brings readings without a restart.
 
 Done when:
   All scenarios have been checked against a real account.
@@ -83,7 +87,7 @@ Scenario: wrong credentials
   Given the stored password is wrong
   When the client tries to log in
   Then @DexcomError reports a login failure that mentions password, region and follower
-  And the client makes no further login attempt until restart
+  And the client makes no further login attempt until restart or a changed region
 
 Scenario: expired session
   Given the client is logged in

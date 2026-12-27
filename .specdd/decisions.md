@@ -105,3 +105,64 @@ device settings of the menu as well as Wi-Fi.
 - Keep the name `src/wifisetup`, for a smaller change.
 
 **Reason:** Not given
+
+## DEC-0008: Make every setting changeable on the card, in the menu and on the phone page
+
+- **Date:** 2026-12-27 18:13
+- **Decided by:** spake
+- **Written in:** [dexcom-friend.sdd](../dexcom-friend.sdd), Must: "Every setting can be changed"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), FR-24
+- **Replaces:** DEC-0004
+
+**Decision:** Every setting, existing or added later, can be changed in the settings file on the microSD card, in the menu on the
+device and on the phone page (GitHub issue #29). The menu therefore lists, adds and forgets Wi-Fi networks again.
+`Phone setup` in the menu still starts the access point and shows its QR code at once.
+
+**Alternatives:** None recorded
+
+**Reason:** Not given
+
+## DEC-0009: Keep the Dexcom username and password on the microSD card only
+
+- **Date:** 2026-12-27 18:13
+- **Decided by:** spake
+- **Written in:** [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), DEC-20; [src/settings/settings.sdd](../src/settings/settings.sdd), Must not: "Store the Dexcom username"
+
+**Decision:** The Dexcom username and password are the only exception to DEC-0008. They stay in the settings file on the microSD
+card and are not stored in the chip. The card with a valid settings file therefore stays required.
+
+**Alternatives:**
+- Store them unencrypted in the chip, like the added Wi-Fi passwords.
+- Store them encrypted in the chip.
+- Make the card optional.
+
+**Reason:** The card is always necessary, because otherwise the Dexcom password is not known. No reason was given for keeping
+the credentials out of the chip.
+
+## DEC-0010: Type text on the device with two taps on large keys
+
+- **Date:** 2026-12-27 18:13
+- **Decided by:** spake
+- **Written in:** [src/menu/menu.sdd](../src/menu/menu.sdd), Must: "The text editor types a character with two taps"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), DEC-23 and NFR-2
+
+**Decision:** Text is typed in the menu on keys about 9 mm wide: one tap on a group of characters, such as `abc`, and one on the
+character. Passwords are masked except for the last typed character.
+
+**Alternatives:**
+- A full QWERTY keyboard with keys about 3 mm wide.
+- A character picker with minus and plus.
+
+**Reason:** Not given
+
+## DEC-0011: Convert the thresholds when the unit changes on the device
+
+- **Date:** 2026-12-27 18:13
+- **Decided by:** spake
+- **Written in:** [src/settings/settings.sdd](../src/settings/settings.sdd), Must: "A changed unit converts the thresholds"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), DEC-24
+
+**Decision:** When the unit is switched between mg/dL and mmol/L in the menu or on the phone page, the four thresholds are converted
+and rounded to the step of the new unit, for example 180 mg/dL to 10,0 mmol/L.
+
+**Alternatives:**
+- Reset the thresholds to the defaults of the new unit.
+
+**Reason:** Not given

@@ -114,6 +114,13 @@ void test_invalid_strings_are_rejected() {
   }
 }
 
+void test_common_zones_are_valid() {
+  for (const TimeZone::Common &common : TimeZone::common()) {
+    TimeZone zone;
+    TEST_ASSERT_TRUE_MESSAGE(TimeZone::parse(common.text, zone), common.name);
+  }
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_central_european_changeovers);
@@ -123,5 +130,6 @@ int main() {
   RUN_TEST(test_fixed_offsets_and_bracketed_names);
   RUN_TEST(test_explicit_dst_offset_and_negative_rule_time);
   RUN_TEST(test_invalid_strings_are_rejected);
+  RUN_TEST(test_common_zones_are_valid);
   return UNITY_END();
 }

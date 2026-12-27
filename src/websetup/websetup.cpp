@@ -65,9 +65,21 @@ const char *formName(Settings::Group group) {
     case Settings::Group::Thresholds: return "thresholds";
     case Settings::Group::Reminders: return "reminders";
     case Settings::Group::Display: return "display";
+    case Settings::Group::RegionTime: return "region";
     case Settings::Group::NightIdle: break;
   }
   return "night";
+}
+
+// A time zone typed instead of chosen.
+constexpr const char *TYPED_TIME_ZONE = "timezone_typed";
+
+std::vector<std::pair<const char *, const char *>> timeZoneChoices() {
+  std::vector<std::pair<const char *, const char *>> all = {{"auto", "Auto (from Dexcom)"}};
+  for (const TimeZone::Common &zone : TimeZone::common()) {
+    all.push_back({zone.text, zone.name});
+  }
+  return all;
 }
 
 // How the page shows a setting: under the name it has in the menu, as a text, number, time or list.
@@ -87,6 +99,10 @@ const std::vector<FieldStyle> &fieldStyles() {
       {"low", Item::Low, "text", 0, "", {}},
       {"high", Item::High, "text", 0, "", {}},
       {"very_high", Item::VeryHigh, "text", 0, "", {}},
+      {"unit", Item::Unit, nullptr, 0, "a change converts the values above", {{"mgdl", "mg/dL"}, {"mmol", "mmol/L"}}},
+      {"dexcom_region", Item::DexcomRegion, nullptr, 0, "region",
+       {{"us", "US"}, {"ous", "Outside US"}, {"jp", "Japan"}}},
+      {"timezone", Item::TimeZone, nullptr, 0, "", timeZoneChoices()},
       {"reminders", Item::RemindersOn, nullptr, 0, "", {{"on", "On"}, {"off", "Off"}}},
       {"high_reminder_minutes", Item::HighReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},
       {"low_reminder_minutes", Item::LowReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},
@@ -191,13 +207,22 @@ Command parseCommand(const std::string &body, const std::string &token) {
       if (name != formName(group)) {
         continue;
       }
-      for (Settings::Field field : Settings::fields(group, GlucoseUnit::MgDl, Settings().adjustable())) {
+      for (Settings::Field field : Settings::fields(group, Settings().adjustable())) {
         bool found = false;
         if (!formField(body, field.key, field.value, &found)) {
           return Command();
         }
         if (found) {
           command.fields.push_back(field);
+        }
+      }
+      std::string typed;
+      if (!formField(body, TYPED_TIME_ZONE, typed)) {
+        return Command();
+      }
+      for (Settings::Field &field : command.fields) {
+        if (field.key == "timezone" && !typed.empty()) {
+          field.value = typed;
         }
       }
       command.kind = Command::Kind::Store;
@@ -252,7 +277,7 @@ bool Flow::hasAddedNetworks() const {
 }
 
 std::vector<Settings::Field> Flow::fields(Settings::Group group) const {
-  std::vector<Settings::Field> fields = Settings::fields(group, device_.unit, device_.active);
+  std::vector<Settings::Field> fields = Settings::fields(group, device_.active);
   if (last_.kind == Command::Kind::Store && last_.group == group) {
     for (Settings::Field &field : fields) {
       for (const Settings::Field &typed : last_.fields) {
@@ -337,7 +362,7 @@ void Flow::addNetwork() {
 void Flow::storeGroup(const std::vector<Settings::Field> &typed) {
   const std::string name = ConfigMenu::name(last_.group);
   values_ = device_.active;
-  const std::vector<SettingsProblem> problems = Settings::readFields(last_.group, device_.unit, typed, values_);
+  const std::vector<SettingsProblem> problems = Settings::readFields(last_.group, typed, values_);
   if (!problems.empty()) {
     last_.fields = typed;
     std::string message = name + " not saved.";
@@ -517,19 +542,33 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
     page += form("store") + "<input type=hidden name=group value=" + formName(group) + ">";
     for (const Settings::Field &field : flow.fields(group)) {
       const FieldStyle &style = styleOf(field.key);
-      const bool threshold = group == Settings::Group::Thresholds;
-      const bool mmol = device.unit == GlucoseUnit::MmolL;
+      const bool threshold = group == Settings::Group::Thresholds && style.type != nullptr;
+      const bool mmol = device.active.unit == GlucoseUnit::MmolL;
       const std::string note = threshold ? (mmol ? "mmol/L" : "mg/dL") : style.note;
       page += "<label for=" + field.key + ">" + ConfigMenu::name(style.item) +
               (note.empty() ? "" : " <span class=muted>(" + note + ")</span>") + "</label>";
       const std::string names = " id=" + field.key + " name=" + field.key;
       if (style.type == nullptr) {
+        const bool timeZone = style.item == ConfigMenu::Item::TimeZone;
         page += "<select" + names + ">";
+        bool listed = false;
         for (const auto &choice : style.choices) {
-          page += std::string("<option value=") + choice.first + (field.value == choice.first ? " selected" : "") + ">" +
-                  choice.second + "</option>";
+          const bool selected = field.value == choice.first;
+          listed = listed || selected;
+          // Time zones have characters that need quotes.
+          const std::string value = timeZone ? "'" + escapeHtml(choice.first) + "'" : std::string(choice.first);
+          page += "<option value=" + value + (selected ? " selected" : "") + ">" + choice.second + "</option>";
+        }
+        if (timeZone && !listed) {
+          page += "<option value='" + escapeHtml(field.value) + "' selected>" + escapeHtml(field.value) + "</option>";
         }
         page += "</select>";
+        if (timeZone) {
+          page += std::string("<label for=") + TYPED_TIME_ZONE + ">Or a POSIX time zone</label><input type=text id=" +
+                  TYPED_TIME_ZONE + " name=" + TYPED_TIME_ZONE + " maxlength=" +
+                  std::to_string(Settings::TIME_ZONE_MAX) +
+                  " placeholder='CET-1CEST,M3.5.0,M10.5.0/3' autocapitalize=off autocorrect=off spellcheck=false>";
+        }
         continue;
       }
       page += "<input" + names + " type=" + style.type + " required value='" + escapeHtml(field.value) + "'";
