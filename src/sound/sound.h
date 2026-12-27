@@ -10,7 +10,7 @@ class Sound {
   // Wire must already run on the I2C pins. Without a working codec, beeps do nothing.
   void begin();
 
-  // Starts a beep and returns at once; it plays in its own task.
+  // Starts a beep, which is three tones, and returns at once; it plays in its own task.
   void beep(Beep beep);
 
  private:

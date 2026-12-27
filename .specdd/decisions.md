@@ -29,3 +29,20 @@ the choice are included when available. The logged text stays fixed, even if the
 - `decisions.md` in the project's root folder, where the log was first created.
 
 **Reason:** The decision log is a plugin of SpecDD, so its file belongs in the SpecDD folder.
+
+## DEC-0003: Play three tones for each reminder beep
+
+- **Date:** 2026-12-27 16:54
+- **Decided by:** spake
+- **Written in:** [src/sound/sound.sdd](../src/sound/sound.sdd), Must: "There are two beeps";
+  [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), `FR-17` and `DEC-16`
+
+**Decision:** Each reminder sound is 3 beeps instead of 1, separated by silent pauses. Each tone keeps its length of
+400 ms, its frequency (600 Hz for low, 2000 Hz for high) and the codec volume of 0 dB (register `0x32` = `0xBF`). Each
+pause is 66% of the tone length, 264 ms, so the whole sequence takes 1728 ms. The speaker amplifier stays on across the
+whole sequence, and playback stays in the sound task outside the main loop.
+
+**Alternatives:**
+- One beep of 400 ms for each reminder sound, as before.
+
+**Reason:** The single reminder beep is not heard enough and is easy to miss.

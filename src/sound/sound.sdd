@@ -11,10 +11,11 @@ Owns:
 Must:
   The codec is the ES8311 at I2C address `0x18`, on the I2C bus already started for touch. I2S uses MCLK on GPIO 16,
     BCLK on 9, WS on 45 and DOUT on 8, and GPIO 46 HIGH turns the speaker amplifier on.
-  There are two beeps, each one steady tone of 400 ms: a low one at 600 Hz and a high one at 2000 Hz.
+  There are two beeps: a low one at 600 Hz and a high one at 2000 Hz. Each is three steady tones of 400 ms, separated
+    by silent pauses of 264 ms, 66% of the tone length.
   Beeps are played at a codec volume of 0 dB, register `0x32` set to `0xBF`.
   A beep plays outside the main loop, so the screen and touch stay responsive.
-  The amplifier is on only around a beep.
+  The amplifier is on only around a beep, and stays on through its pauses.
   When the codec does not answer or its setup fails, the reason is printed to serial once and beeps do nothing.
 
 Must not:
@@ -31,6 +32,8 @@ Exposes:
 Tasks:
   [x] #1 Play the low and the high beep.
   [x] #2 Check on the board that both beeps are audible, clearly different and free of clicks.
+  [x] #3 Play each beep as three tones with pauses.
+  [x] #4 Check on the board that both three-tone beeps are clearly audible, different and free of clicks.
 
 Done when:
   Both beeps have been checked on the board.
