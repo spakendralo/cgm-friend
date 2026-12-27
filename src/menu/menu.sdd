@@ -26,13 +26,14 @@ Must:
     top page.
   `Thresholds` lists the four thresholds from the highest to the lowest, named `Very high`, `High`, `Low` and
     `Very low`, and then `Unit`.
-  `Reminders` lists `Reminders`, the switch for all reminders, `High after` and `Low after`, the two limits.
+  `Reminders` lists `Reminders`, the switch for all reminders, `High after` and `Low after`, the two limits, and
+    `Volume`, that of the beeps, with the choices `Loud`, `Normal` and `Quiet`.
   `Display` lists `Brightness`, the starting level, and `Rotation`.
   `Night & idle` lists `Night from`, `Night until` and `Off after`, the idle timeout.
   `Region & time` lists `Dexcom`, the region, and `Time zone`.
   Tapping a threshold, a limit, a night time or the idle timeout opens its editor, which shows its name, its value and
     the buttons `-`, `+`, `Cancel` and `Save`.
-  Tapping the unit, the reminder switch, the brightness, the rotation, the region or the time zone opens a page with one
+  Tapping the unit, the reminder switch, the volume, the brightness, the rotation, the region or the time zone opens a page with one
     button per choice and `Cancel`. Tapping a choice saves it.
   Saving another unit converts the thresholds with it, by the rules of @Settings.
   The choices of the time zone are `Auto`, the zones of @TimeZone.common and `Other`, which opens the text editor for a
@@ -125,6 +126,11 @@ Scenario: switch reminders off
   Given reminders are on with limits of `120` and `30` minutes
   When the person opens `Reminders`, taps `Reminders` and taps `Off`
   Then reminders switched off with the same limits are reported to be stored
+
+Scenario: choose a volume
+  Given the reminder volume is normal
+  When the person opens `Reminders`, taps `Volume` and taps `Quiet`
+  Then reminders with a quiet volume and the same switch and limits are reported to be stored
 
 Scenario: value between two steps
   Given `high_reminder_minutes` is `37`

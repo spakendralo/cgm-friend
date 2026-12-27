@@ -17,6 +17,7 @@ struct Settings {
   enum class Brightness { High, Medium, Low };
   // `auto` follows the motion sensor; the others fix the picture upright or upside down.
   enum class Rotation { Auto, Upright, UpsideDown };
+  enum class ReminderVolume { Loud, Normal, Quiet };
 
   // Thresholds in the chosen unit: whole mg/dL, or tenths of mmol/L (`39` means 3,9 mmol/L).
   struct Thresholds {
@@ -37,6 +38,7 @@ struct Settings {
     bool remindersOn;
     uint16_t highReminderMinutes;
     uint16_t lowReminderMinutes;
+    ReminderVolume reminderVolume;
     Brightness brightness;
     Rotation rotation;
     uint16_t nightStartMinute;
@@ -88,6 +90,7 @@ struct Settings {
   // Minutes above `high` or below `low` before a reminder; 0 never reminds.
   uint16_t highReminderMinutes = 120;
   uint16_t lowReminderMinutes = 30;
+  ReminderVolume reminderVolume = ReminderVolume::Normal;
 
   static Thresholds defaultThresholds(GlucoseUnit unit);
 

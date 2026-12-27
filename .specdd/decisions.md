@@ -166,3 +166,34 @@ and rounded to the step of the new unit, for example 180 mg/dL to 10,0 mmol/L.
 - Reset the thresholds to the defaults of the new unit.
 
 **Reason:** Not given
+
+## DEC-0012: Offer three reminder volumes: quiet, normal and loud
+
+- **Date:** 2026-12-27 18:47
+- **Decided by:** spake
+- **Written in:** [src/sound/sound.sdd](../src/sound/sound.sdd), Must: "Beeps are played at one of three codec volumes"; [src/settings/settings.sdd](../src/settings/settings.sdd), Must: "`reminder_volume` is"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), FR-17 and DEC-16
+
+**Decision:** The volume of the reminder beeps is a setting with three levels (GitHub issue #27): quiet at -12 dB (register `0x32` =
+`0xA7`), normal at 0 dB (`0xBF`), which is the default, and loud at about +12 dB (`0xD8`). In the settings file they are
+written as `quiet`, `normal` and `loud`. This changes the fixed 0 dB of DEC-0003; the rest of DEC-0003 stays.
+
+**Alternatives:**
+- A fourth level, very quiet, at -24 dB.
+- The five levels of the hardware check sketch, written in dB: -12, -4, 0, +12 and +24 dB.
+
+**Reason:** Not given
+
+## DEC-0013: Play a beep when a new reminder volume is saved
+
+- **Date:** 2026-12-27 18:47
+- **Decided by:** spake
+- **Written in:** [src/src.sdd](../src/src.sdd), Must: "The reminder volume in effect"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), FR-17
+
+**Decision:** Saving a changed reminder volume, in the menu or on the phone page, plays the high reminder beep once at the new
+volume, also when reminders are switched off.
+
+**Alternatives:**
+- Play it only for a change in the menu.
+- Play no preview.
+
+**Reason:** Not given

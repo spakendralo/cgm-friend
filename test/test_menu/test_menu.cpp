@@ -179,7 +179,7 @@ void test_top_page_lists_the_groups_and_closes() {
 
 void test_group_pages_list_their_settings_and_go_back() {
   ConfigMenu menu = openMenu();
-  const size_t counts[] = {5, 3, 2, 3, 2};
+  const size_t counts[] = {5, 4, 2, 3, 2};
   for (size_t i = 0; i < 5; ++i) {
     tap(menu, Settings::GROUPS[i]);
     assertPage(Page::Group, menu);
@@ -361,6 +361,22 @@ void test_switch_reminders_off_keeps_the_limits() {
   assertPage(Page::Choices, menu);  // until it is answered
   menu.setActive(request.values);
   assertPage(Page::Group, menu);
+}
+
+// Scenario: choose a volume
+void test_choose_a_volume() {
+  ConfigMenu menu = openGroup(Group::Reminders);
+  tap(menu, Item::ReminderVolume);
+  assertPage(Page::Choices, menu);
+  TEST_ASSERT_EQUAL(4, menu.buttons().size());  // three volumes and Cancel
+  choose(menu, static_cast<int>(Settings::ReminderVolume::Quiet));
+  const auto request = menu.takeRequest();
+  assertRequest(Kind::Store, request);
+  TEST_ASSERT_TRUE(request.group == Group::Reminders);
+  TEST_ASSERT_TRUE(request.values.reminderVolume == Settings::ReminderVolume::Quiet);
+  TEST_ASSERT_TRUE(request.values.remindersOn);
+  TEST_ASSERT_EQUAL(120, request.values.highReminderMinutes);
+  TEST_ASSERT_EQUAL(30, request.values.lowReminderMinutes);
 }
 
 void test_choosing_the_active_choice_or_cancel_stores_nothing() {
@@ -828,6 +844,7 @@ int main() {
   RUN_TEST(test_reset_needs_confirmation_and_names_changed_groups);
   RUN_TEST(test_failed_reset_stays_on_its_page);
   RUN_TEST(test_switch_reminders_off_keeps_the_limits);
+  RUN_TEST(test_choose_a_volume);
   RUN_TEST(test_choosing_the_active_choice_or_cancel_stores_nothing);
   RUN_TEST(test_choose_brightness_and_rotation);
   RUN_TEST(test_failed_choice_stays_on_its_page);

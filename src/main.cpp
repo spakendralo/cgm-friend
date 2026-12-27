@@ -261,6 +261,15 @@ void playReminderSound() {
   }
 }
 
+Sound::Volume soundVolume(Settings::ReminderVolume volume) {
+  switch (volume) {
+    case Settings::ReminderVolume::Loud: return Sound::Volume::Loud;
+    case Settings::ReminderVolume::Normal: break;
+    case Settings::ReminderVolume::Quiet: return Sound::Volume::Quiet;
+  }
+  return Sound::Volume::Normal;
+}
+
 const char *groupName(Settings::Group group) {
   switch (group) {
     case Settings::Group::Thresholds: return "thresholds";
@@ -315,6 +324,9 @@ void useSettings(const Settings::Adjustable &values) {
     orientation.setRotation(values.rotation);
     screen.setRotation(orientation.upsideDown());
   }
+  if (values.reminderVolume != activeValues.reminderVolume) {
+    sound.setVolume(soundVolume(values.reminderVolume));
+  }
   if (values.dexcomRegion != activeValues.dexcomRegion) {
     dexcomSettings.dexcomRegion = values.dexcomRegion;  // when the client has not started yet
     if (dexcomStarted) {
@@ -330,7 +342,11 @@ bool changeSettings(Settings::Group group, const Settings::Adjustable &values) {
   const bool ok = Settings::store(group, values, fileValues);
   Serial.printf("Settings: storing %s %s\n", groupName(group), ok ? "done" : "failed");
   if (ok) {
+    const bool newVolume = values.reminderVolume != activeValues.reminderVolume;
     useSettings(values);
+    if (newVolume) {
+      sound.beep(Sound::Beep::High);  // lets the owner judge it
+    }
   }
   return ok;
 }
@@ -526,6 +542,7 @@ void setup() {
   orientation.begin(activeValues.rotation);
   screen.setRotation(orientation.upsideDown());
   sound.begin();
+  sound.setVolume(soundVolume(activeValues.reminderVolume));
   if (settingsOk) {
     screen.applySettings(startSettings, fileValues);
     screen.showReading(screenState());

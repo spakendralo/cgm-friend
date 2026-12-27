@@ -106,6 +106,8 @@ const std::vector<FieldStyle> &fieldStyles() {
       {"reminders", Item::RemindersOn, nullptr, 0, "", {{"on", "On"}, {"off", "Off"}}},
       {"high_reminder_minutes", Item::HighReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},
       {"low_reminder_minutes", Item::LowReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},
+      {"reminder_volume", Item::ReminderVolume, nullptr, 0, "of the beeps",
+       {{"loud", "Loud"}, {"normal", "Normal"}, {"quiet", "Quiet"}}},
       {"brightness", Item::Brightness, nullptr, 0, "at startup",
        {{"high", "High"}, {"medium", "Medium"}, {"low", "Low"}}},
       {"rotation", Item::Rotation, nullptr, 0, "",

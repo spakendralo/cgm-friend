@@ -1085,6 +1085,9 @@ void test_menu_values() {
   assertText("Off|", text(Item::RemindersOn, 0));
   assertText("120|min", text(Item::HighReminder, 120));
   assertText("Off|", text(Item::LowReminder, 0));
+  assertText("Loud|", text(Item::ReminderVolume, static_cast<int>(Settings::ReminderVolume::Loud)));
+  assertText("Normal|", text(Item::ReminderVolume, static_cast<int>(Settings::ReminderVolume::Normal)));
+  assertText("Quiet|", text(Item::ReminderVolume, static_cast<int>(Settings::ReminderVolume::Quiet)));
   assertText("6|h", text(Item::IdleOff, 6));
   assertText("Off|", text(Item::IdleOff, 0));
   assertText("22:00|", text(Item::NightStart, 22 * 60));

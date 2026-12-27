@@ -16,7 +16,10 @@ constexpr int8_t PIN_I2S_DOUT = 8;
 constexpr int PIN_AMPLIFIER = 46;
 
 constexpr uint8_t ES8311_ADDR = 0x18;
-constexpr uint8_t ES8311_VOLUME_0_DB = 0xBF;
+constexpr uint8_t ES8311_REG_VOLUME = 0x32;
+constexpr uint8_t ES8311_VOLUME_QUIET = 0xA7;   // -12 dB
+constexpr uint8_t ES8311_VOLUME_NORMAL = 0xBF;  // 0 dB
+constexpr uint8_t ES8311_VOLUME_LOUD = 0xD8;    // about +12 dB, which clips the tones
 
 constexpr uint32_t SAMPLE_RATE = 16000;
 constexpr float AMPLITUDE = 30000.0f;  // just below full scale
@@ -83,7 +86,7 @@ bool startCodec() {
       {0x1C, 0x6A},  // equalizers bypassed
       {0x37, 0x08},
       {0x31, 0x00},  // not muted
-      {0x32, ES8311_VOLUME_0_DB},
+      {ES8311_REG_VOLUME, ES8311_VOLUME_NORMAL},
   };
   for (const auto &entry : setup) {
     if (!writeRegister(entry[0], entry[1])) {
@@ -159,5 +162,20 @@ void Sound::begin() {
 void Sound::beep(Beep beep) {
   if (task_ != nullptr) {
     xTaskNotify(static_cast<TaskHandle_t>(task_), static_cast<uint32_t>(beep), eSetValueWithOverwrite);
+  }
+}
+
+void Sound::setVolume(Volume volume) {
+  if (task_ == nullptr) {
+    return;
+  }
+  uint8_t level = ES8311_VOLUME_NORMAL;
+  switch (volume) {
+    case Volume::Loud: level = ES8311_VOLUME_LOUD; break;
+    case Volume::Normal: break;
+    case Volume::Quiet: level = ES8311_VOLUME_QUIET; break;
+  }
+  if (!writeRegister(ES8311_REG_VOLUME, level)) {
+    Serial.println("Sound: ES8311 codec did not take the volume");
   }
 }

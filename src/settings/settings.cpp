@@ -34,6 +34,7 @@ constexpr const char *KEY_HIGH_REMINDER_MINUTES = "high_reminder_minutes";
 constexpr const char *KEY_LOW_REMINDER_MINUTES = "low_reminder_minutes";
 
 constexpr const char *KEY_REMINDERS = "reminders";
+constexpr const char *KEY_REMINDER_VOLUME = "reminder_volume";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -42,7 +43,7 @@ constexpr const char *KNOWN_KEYS[] = {
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
     KEY_BRIGHTNESS, KEY_TIMEZONE, KEY_NIGHT_START, KEY_NIGHT_END, KEY_IDLE_OFF_HOURS,
-    KEY_ROTATION, KEY_REMINDERS, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES,
+    KEY_ROTATION, KEY_REMINDERS, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES, KEY_REMINDER_VOLUME,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -53,9 +54,11 @@ constexpr int MMOL_TENTHS_MIN = 22;
 constexpr int MMOL_TENTHS_MAX = 222;
 
 // A record of a stored group: version, unit of the stored thresholds, then the stored and the file's values as
-// little-endian 16-bit numbers. In version 2, only for thresholds, the file has the other unit.
+// little-endian 16-bit numbers. Version 2 depends on the group: for thresholds, the file has the other unit, and for
+// reminders, whose version 1 ended with the limits, the values include the volume.
 constexpr uint8_t STORED_VERSION = 1;
 constexpr uint8_t STORED_VERSION_OTHER_UNIT = 2;
+constexpr uint8_t STORED_VERSION_WITH_VOLUME = 2;
 constexpr size_t STORED_HEADER_BYTES = 2;
 
 // The record of added networks: version, count, then for each the name and the password, each after its length.
@@ -205,7 +208,8 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
     case Settings::Group::Thresholds:
       return {a.thresholds.urgentLow, a.thresholds.low, a.thresholds.high, a.thresholds.veryHigh};
     case Settings::Group::Reminders:
-      return {number(a.remindersOn), number(a.highReminderMinutes), number(a.lowReminderMinutes)};
+      return {number(a.remindersOn), number(a.highReminderMinutes), number(a.lowReminderMinutes),
+              number(a.reminderVolume)};
     case Settings::Group::Display: return {number(a.brightness), number(a.rotation)};
     case Settings::Group::NightIdle:
       return {number(a.nightStartMinute), number(a.nightEndMinute), number(a.idleOffHours)};
@@ -223,9 +227,9 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
 // The reverse of groupValues(), from the start of `v`, which may go on after them. Thresholds are in the unit of `a`.
 // False when they are not valid settings.
 bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settings::Adjustable &a) {
-  const size_t least = group == Settings::Group::Thresholds                                         ? 4
-                       : group == Settings::Group::Reminders || group == Settings::Group::NightIdle ? 3
-                                                                                                    : 2;
+  const size_t least = group == Settings::Group::Thresholds || group == Settings::Group::Reminders ? 4
+                       : group == Settings::Group::NightIdle                                       ? 3
+                                                                                                   : 2;
   if (v.size() < least) {
     return false;
   }
@@ -235,12 +239,14 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settin
       a.thresholds = {v[0], v[1], v[2], v[3]};
       return Settings::validThresholds(a.thresholds, a.unit);
     case Settings::Group::Reminders:
-      if (!within(0, 1) || !within(1, Settings::REMINDER_MINUTES_MAX) || !within(2, Settings::REMINDER_MINUTES_MAX)) {
+      if (!within(0, 1) || !within(1, Settings::REMINDER_MINUTES_MAX) || !within(2, Settings::REMINDER_MINUTES_MAX) ||
+          !within(3, static_cast<int>(Settings::ReminderVolume::Quiet))) {
         return false;
       }
       a.remindersOn = v[0] == 1;
       a.highReminderMinutes = static_cast<uint16_t>(v[1]);
       a.lowReminderMinutes = static_cast<uint16_t>(v[2]);
+      a.reminderVolume = static_cast<Settings::ReminderVolume>(v[3]);
       return true;
     case Settings::Group::Display:
       if (!within(0, static_cast<int>(Settings::Brightness::Low)) ||
@@ -277,6 +283,7 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settin
 // The text of an enum setting, in the order of the enum's numbers.
 constexpr const char *BRIGHTNESS_TEXT[] = {"high", "medium", "low"};
 constexpr const char *ROTATION_TEXT[] = {"auto", "0", "180"};
+constexpr const char *VOLUME_TEXT[] = {"loud", "normal", "quiet"};
 constexpr const char *REGION_TEXT[] = {"us", "ous", "jp"};
 constexpr const char *TIME_ZONE_AUTO = "auto";
 
@@ -343,6 +350,10 @@ void readGroup(Settings::Group group,
       };
       limit(KEY_HIGH_REMINDER_MINUTES, a.highReminderMinutes);
       limit(KEY_LOW_REMINDER_MINUTES, a.lowReminderMinutes);
+      const std::string *volume = value(KEY_REMINDER_VOLUME);
+      if (volume != nullptr && !parseChoice(*volume, VOLUME_TEXT, a.reminderVolume)) {
+        problem(KEY_REMINDER_VOLUME, "must be loud, normal or quiet");
+      }
       break;
     }
     case Settings::Group::Display: {
@@ -453,8 +464,9 @@ const char *Settings::timeZoneProblem(const std::string &text) {
 }
 
 Settings::Adjustable Settings::adjustable() const {
-  return {thresholds,       remindersOn,    highReminderMinutes, lowReminderMinutes, brightness,   rotation,
-          nightStartMinute, nightEndMinute, idleOffHours,        unit,               dexcomRegion, timeZoneText};
+  return {thresholds, remindersOn,      highReminderMinutes, lowReminderMinutes, reminderVolume, brightness,
+          rotation,   nightStartMinute, nightEndMinute,      idleOffHours,       unit,           dexcomRegion,
+          timeZoneText};
 }
 
 void Settings::adjust(const Adjustable &values) {
@@ -462,6 +474,7 @@ void Settings::adjust(const Adjustable &values) {
   remindersOn = values.remindersOn;
   highReminderMinutes = values.highReminderMinutes;
   lowReminderMinutes = values.lowReminderMinutes;
+  reminderVolume = values.reminderVolume;
   brightness = values.brightness;
   rotation = values.rotation;
   nightStartMinute = values.nightStartMinute;
@@ -497,7 +510,8 @@ std::vector<Settings::Field> Settings::fields(Group group, const Adjustable &a) 
     case Group::Reminders:
       return {{KEY_REMINDERS, a.remindersOn ? "on" : "off"},
               {KEY_HIGH_REMINDER_MINUTES, std::to_string(a.highReminderMinutes)},
-              {KEY_LOW_REMINDER_MINUTES, std::to_string(a.lowReminderMinutes)}};
+              {KEY_LOW_REMINDER_MINUTES, std::to_string(a.lowReminderMinutes)},
+              {KEY_REMINDER_VOLUME, VOLUME_TEXT[static_cast<int>(a.reminderVolume)]}};
     case Group::Display:
       return {{KEY_BRIGHTNESS, BRIGHTNESS_TEXT[static_cast<int>(a.brightness)]},
               {KEY_ROTATION, ROTATION_TEXT[static_cast<int>(a.rotation)]}};
@@ -552,7 +566,9 @@ std::vector<uint8_t> Settings::encodeStored(Group group, const Adjustable &value
   // Only thresholds depend on the unit; the other groups must survive a change of it.
   const bool thresholds = group == Group::Thresholds;
   std::vector<uint8_t> record = {
-      thresholds && values.unit != file.unit ? STORED_VERSION_OTHER_UNIT : STORED_VERSION,
+      thresholds && values.unit != file.unit ? STORED_VERSION_OTHER_UNIT
+      : group == Group::Reminders            ? STORED_VERSION_WITH_VOLUME
+                                             : STORED_VERSION,
       static_cast<uint8_t>(thresholds && values.unit == GlucoseUnit::MmolL ? 1 : 0)};
   for (const Adjustable *a : {&values, &file}) {
     for (int16_t value : groupValues(group, *a)) {
@@ -563,8 +579,18 @@ std::vector<uint8_t> Settings::encodeStored(Group group, const Adjustable &value
   return record;
 }
 
-bool Settings::decodeStored(Group group, const std::vector<uint8_t> &record, const Adjustable &file,
+bool Settings::decodeStored(Group group, const std::vector<uint8_t> &given, const Adjustable &file,
                             Adjustable &values) {
+  std::vector<uint8_t> record = given;
+  // Reminders stored before there was a volume get the file's, as if it had been stored with them.
+  constexpr size_t LIMITS_BYTES = 3 * 2;  // the switch and the two limits
+  if (group == Group::Reminders && record.size() == STORED_HEADER_BYTES + 2 * LIMITS_BYTES &&
+      record[0] == STORED_VERSION) {
+    const uint8_t volume[] = {static_cast<uint8_t>(file.reminderVolume), 0};
+    record[0] = STORED_VERSION_WITH_VOLUME;
+    record.insert(record.end(), std::begin(volume), std::end(volume));
+    record.insert(record.begin() + STORED_HEADER_BYTES + LIMITS_BYTES, std::begin(volume), std::end(volume));
+  }
   if (record.size() < STORED_HEADER_BYTES || record.size() % 2 != 0) {
     return false;
   }
