@@ -325,8 +325,8 @@ struct StatusLine {
   StatusTone tone = StatusTone::Normal;
 };
 
-// What the setup page of the menu shows about Wi-Fi setup.
-struct WifiSetupView {
+// What the setup page of the menu shows about web setup.
+struct WebSetupView {
   // Joins the access point; with it, `name`, `password` and `address` are shown. Without it, `title` and `message`.
   std::string qrText;
   std::string name;
@@ -360,12 +360,12 @@ class GlucoseScreen {
   void setAdjustable(const Settings::Adjustable &values);
   void menuRequestFailed();
 
-  // The known networks for the menu, after applySettings(). Also answers the menu's request to forget one.
-  void setWifiNetworks(const std::vector<ConfigMenu::Network> &networks);
-  // The state of Wi-Fi setup, for the menu's setup page. Opens the menu at that page when `open` is set.
-  void showWifiSetup(const WifiSetupView &view, bool open = false);
+  // Whether a reset in the menu would forget Wi-Fi networks. After applySettings().
+  void setHasAddedNetworks(bool has) { menu_.setHasAddedNetworks(has); }
+  // The state of web setup, for the menu's setup page. Opens the menu at that page when `open` is set.
+  void showWebSetup(const WebSetupView &view, bool open = false);
   // Setup has ended by itself.
-  void endWifiSetup();
+  void endWebSetup();
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
@@ -395,8 +395,7 @@ class GlucoseScreen {
   void drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom);
   void handleTouch(display::Touch t);
   void drawMenu();
-  void drawWifiSetup();
-  std::string fitted(const std::string &text, const uint8_t *font, int16_t maxWidth);
+  void drawWebSetup();
   void showMenuOrReading();
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
   // The width of the drawn pixels. `left`, when given, is how far they start right of the cursor.
@@ -410,7 +409,7 @@ class GlucoseScreen {
   bool wasPressed_ = false;
   bool twoFingers_ = false;  // a second finger was seen during the current touch
   ConfigMenu menu_;
-  WifiSetupView wifiSetup_;
+  WebSetupView webSetup_;
   int16_t touchStartX_ = 0;  // where the current touch started
   int16_t touchStartY_ = 0;
   int16_t touchLastX_ = 0;  // where it was last seen

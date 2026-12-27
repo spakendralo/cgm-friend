@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <vector>
 
 #include "../glucose/glucose.h"
@@ -15,8 +14,8 @@ class ConfigMenu {
   using Group = Settings::Group;
 
   // `Top` lists the groups, `Group` the settings of one. Numbers are changed in the editor, others on a page of choices.
-  // `Wifi` lists the known networks, `WifiNetwork` is about one of them, and `WifiSetup` shows the running Wi-Fi setup.
-  enum class Page { Closed, Top, Group, Editor, Choices, ConfirmReset, Wifi, WifiNetwork, WifiSetup };
+  // `PhoneSetup` shows the running web setup.
+  enum class Page { Closed, Top, Group, Editor, Choices, ConfirmReset, PhoneSetup };
 
   // A setting. Its value is a number: as in Settings::Adjustable, with enums and the switch as their number.
   enum class Item {
@@ -27,14 +26,7 @@ class ConfigMenu {
   };
 
   enum class Action {
-    None, OpenGroup, Edit, Choose, Minus, Plus, Back, Cancel, Save, Reset, Close,
-    OpenWifi, OpenNetwork, More, Add, Forget,
-  };
-
-  // A known Wi-Fi network, by name only.
-  struct Network {
-    std::string ssid;
-    bool fromFile = false;  // it cannot be forgotten on the device
+    None, OpenGroup, OpenSetup, Edit, Choose, Minus, Plus, Back, Cancel, Save, Reset, Close,
   };
 
   // A list row or button, where it is drawn at no drift offset.
@@ -42,22 +34,21 @@ class ConfigMenu {
     Action action = Action::None;
     Group group = Group::Thresholds;  // for OpenGroup
     Item item = Item::VeryHigh;       // for Edit and Choose
-    int16_t choice = 0;               // for Choose, and the index of the network for OpenNetwork
+    int16_t choice = 0;               // for Choose
     int16_t x = 0;
     int16_t y = 0;
     int16_t width = 0;
     int16_t height = 0;
   };
 
-  // What the owner asked for. The caller answers Store and Clear with setActive() or requestFailed(), Forget with
-  // setNetworks() or requestFailed(), and the others not at all.
+  // What the owner asked for. The caller answers Store and Clear with setActive() or requestFailed(), and the others not
+  // at all.
   struct Request {
-    enum class Kind { None, Store, Clear, Forget, StartSetup, StopSetup };
+    enum class Kind { None, Store, Clear, StartSetup, StopSetup };
     Kind kind = Kind::None;
     // For Store: the changed group, and all settings with the change made.
     Group group = Group::Thresholds;
     Settings::Adjustable values{};
-    std::string ssid;  // for Forget
   };
 
   static constexpr uint32_t TIMEOUT_MS = 60 * 1000;
@@ -75,8 +66,8 @@ class ConfigMenu {
   // `active` are the settings in effect, `file` those of the settings file.
   void begin(GlucoseUnit unit, const Settings::Adjustable &active, const Settings::Adjustable &file);
 
-  // The known networks, after begin().
-  void setNetworks(const std::vector<Network> &networks);
+  // Whether there are Wi-Fi networks added on the device, which a reset would forget. After begin().
+  void setHasAddedNetworks(bool has) { hasAddedNetworks_ = has; }
 
   void open(uint32_t nowMillis);
   // Opens the menu at the setup page, for a setup that the caller started itself.
@@ -95,9 +86,6 @@ class ConfigMenu {
 
   // The request since the last call. The page that asked stays open until it is answered.
   Request takeRequest();
-  const std::vector<Network> &networks() const { return networks_; }
-  // The network of the WifiNetwork page.
-  const Network &network() const { return network_; }
 
   // The settings now in effect. Leaves the page when that answers its request.
   void setActive(const Settings::Adjustable &active);
@@ -107,9 +95,8 @@ class ConfigMenu {
 
   const Settings::Adjustable &active() const { return active_; }
   // The groups whose active settings differ from the settings file.
-  std::vector<Group> changedGroups() const;
-  // Whether a reset would forget any network.
-  bool hasAddedNetworks() const;
+  std::vector<Group> changedGroups() const { return Settings::changedGroups(active_, file_); }
+  bool hasAddedNetworks() const { return hasAddedNetworks_; }
 
   // The group of the current page.
   Group group() const { return group_; }
@@ -135,9 +122,7 @@ class ConfigMenu {
   Group group_ = Group::Thresholds;
   Item edited_ = Item::VeryHigh;
   int16_t value_ = 0;
-  std::vector<Network> networks_;
-  Network network_;
-  size_t firstNetwork_ = 0;  // the first one listed
+  bool hasAddedNetworks_ = false;
   uint32_t lastTouchMs_ = 0;
 
   Request request_;

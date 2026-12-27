@@ -462,116 +462,37 @@ void test_other_touches_do_nothing_but_restart_the_timeout() {
   TEST_ASSERT_EQUAL(180, menu.editedValue());
 }
 
-std::vector<ConfigMenu::Network> networks(size_t count, bool fromFile = false) {
-  std::vector<ConfigMenu::Network> all;
-  for (size_t i = 0; i < count; ++i) {
-    ConfigMenu::Network n;
-    n.ssid = "Net" + std::to_string(i);
-    n.fromFile = fromFile;
-    all.push_back(n);
-  }
-  return all;
-}
-
-void openNetwork(ConfigMenu &menu, int index) {
-  ConfigMenu::Button wanted;
-  wanted.action = Action::OpenNetwork;
-  wanted.choice = static_cast<int16_t>(index);
-  hold(menu, findButton(menu, wanted), 60);
-}
-
-// The indexes of the listed networks, such as `01234`.
-std::string listed(const ConfigMenu &menu) {
-  std::string all;
-  for (const auto &b : menu.buttons()) {
-    if (b.action == Action::OpenNetwork) {
-      all += std::to_string(b.choice);
-    }
-  }
-  return all;
-}
-
-// Scenario: forget an added network
-void test_forget_an_added_network() {
-  ConfigMenu menu = openMenu();
-  menu.setNetworks(networks(2));
-  tap(menu, Action::OpenWifi);
-  openNetwork(menu, 1);
-  assertPage(Page::WifiNetwork, menu);
-  tap(menu, Action::Cancel);
-  assertPage(Page::Wifi, menu);
-  openNetwork(menu, 1);
-  tap(menu, Action::Forget);
-  const auto request = menu.takeRequest();
-  assertRequest(Kind::Forget, request);
-  TEST_ASSERT_EQUAL_STRING("Net1", request.ssid.c_str());
-  menu.requestFailed();
-  assertPage(Page::WifiNetwork, menu);
-  TEST_ASSERT_TRUE(menu.failed());
-  tap(menu, Action::Forget);
-  assertRequest(Kind::Forget, menu.takeRequest());
-  menu.setNetworks(networks(1));
-  assertPage(Page::Wifi, menu);
-  TEST_ASSERT_EQUAL_STRING("0", listed(menu).c_str());
-  tap(menu, Action::Back);
-  assertPage(Page::Top, menu);
-}
-
-void test_reset_counts_only_added_networks() {
+void test_reset_with_added_networks() {
   ConfigMenu menu = openMenu();
   TEST_ASSERT_FALSE(menu.hasAddedNetworks());
-  menu.setNetworks(networks(2, true));
-  TEST_ASSERT_FALSE(menu.hasAddedNetworks());
-  auto mixed = networks(2, true);
-  mixed[1].fromFile = false;
-  menu.setNetworks(mixed);
+  menu.setHasAddedNetworks(true);
   TEST_ASSERT_TRUE(menu.hasAddedNetworks());
   tap(menu, Action::Reset);
   tap(menu, Action::Reset);
   assertRequest(Kind::Clear, menu.takeRequest());
-  menu.setNetworks(networks(1, true));  // as main does before it gives the settings back
+  menu.setHasAddedNetworks(false);  // as main does before it gives the settings back
   assertPage(Page::ConfirmReset, menu);
   menu.setActive(fileValues());
   assertPage(Page::Top, menu);
   TEST_ASSERT_FALSE(menu.hasAddedNetworks());
 }
 
-void test_a_network_of_the_file_cannot_be_forgotten() {
+// Scenario: open the phone setup
+void test_phone_setup_page() {
   ConfigMenu menu = openMenu();
-  menu.setNetworks(networks(1, true));
-  tap(menu, Action::OpenWifi);
-  openNetwork(menu, 0);
-  TEST_ASSERT_EQUAL(1, menu.buttons().size());
-  tap(menu, Action::Back);
-  assertPage(Page::Wifi, menu);
-}
-
-void test_many_networks_are_split_over_pages() {
-  ConfigMenu menu = openMenu();
-  menu.setNetworks(networks(5));
-  tap(menu, Action::OpenWifi);
-  TEST_ASSERT_EQUAL_STRING("01234", listed(menu).c_str());
-  menu.setNetworks(networks(10));
-  for (const char *expected : {"0123", "4567", "89", "0123"}) {
-    TEST_ASSERT_EQUAL_STRING(expected, listed(menu).c_str());
-    tap(menu, Action::More);
-  }
-}
-
-void test_wifi_setup_page() {
-  ConfigMenu menu = openMenu();
-  tap(menu, Action::OpenWifi);
-  tap(menu, Action::Add);
-  assertPage(Page::WifiSetup, menu);
+  tap(menu, Action::OpenSetup);
+  assertPage(Page::PhoneSetup, menu);
   assertRequest(Kind::StartSetup, menu.takeRequest());
   menu.poll(now + 10 * ConfigMenu::TIMEOUT_MS);
-  assertPage(Page::WifiSetup, menu);
+  assertPage(Page::PhoneSetup, menu);
+  menu.setActive(fileValues());  // settings saved on the phone
+  assertPage(Page::PhoneSetup, menu);
   tap(menu, Action::Close);
   TEST_ASSERT_FALSE(menu.isOpen());
   assertRequest(Kind::StopSetup, menu.takeRequest());
 
   menu.openSetup(now);
-  assertPage(Page::WifiSetup, menu);
+  assertPage(Page::PhoneSetup, menu);
   assertRequest(Kind::None, menu.takeRequest());
   menu.endSetup();
   TEST_ASSERT_FALSE(menu.isOpen());
@@ -612,14 +533,7 @@ void test_buttons_are_large_apart_and_inside_the_panel_at_every_drift() {
   tap(menu, Action::Reset);
   assertButtonsFit(menu);
   tap(menu, Action::Cancel);
-  menu.setNetworks(networks(10));
-  tap(menu, Action::OpenWifi);
-  assertButtonsFit(menu);
-  openNetwork(menu, 0);
-  assertButtonsFit(menu);
-  menu.setNetworks(networks(5));
-  assertButtonsFit(menu);
-  tap(menu, Action::Add);
+  tap(menu, Action::OpenSetup);
   assertButtonsFit(menu);
 }
 
@@ -647,11 +561,8 @@ int main() {
   RUN_TEST(test_failed_request_stays_on_its_page);
   RUN_TEST(test_timeout_drops_an_unsaved_change);
   RUN_TEST(test_other_touches_do_nothing_but_restart_the_timeout);
-  RUN_TEST(test_forget_an_added_network);
-  RUN_TEST(test_reset_counts_only_added_networks);
-  RUN_TEST(test_a_network_of_the_file_cannot_be_forgotten);
-  RUN_TEST(test_many_networks_are_split_over_pages);
-  RUN_TEST(test_wifi_setup_page);
+  RUN_TEST(test_reset_with_added_networks);
+  RUN_TEST(test_phone_setup_page);
   RUN_TEST(test_buttons_are_large_apart_and_inside_the_panel_at_every_drift);
   return UNITY_END();
 }

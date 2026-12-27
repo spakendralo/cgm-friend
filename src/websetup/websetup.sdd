@@ -1,0 +1,124 @@
+Spec: Web Setup
+
+Purpose:
+  Let the owner add and forget Wi-Fi networks and change the device's settings from a phone: a temporary access point of
+    the device with one web page.
+
+Owns:
+  ./websetup.h
+  ./websetup.cpp
+  /test/test_websetup/test_websetup.cpp
+  @WebSetup
+
+References:
+  ../settings/settings.sdd
+  ../menu/menu.sdd
+
+Must:
+  Starting setup first lists the visible networks, then opens the access point. While it is open, @WifiConnection makes
+    no attempts of its own.
+  The access point uses WPA2. Its name, `dexcom-friend-` with four digits, and its password of 10 characters are random
+    and new each time. The password leaves out characters that are easily confused, such as `0` and `o`.
+  The name and password are available as text and as the content of a QR code that phones use to join a network.
+  Phones that check for a login page after joining are led to the setup page. It is also at `http://10.77.7.1`.
+  Only clients of the access point reach the page, not the network the device is connected to.
+  The page has the parts `Wi-Fi`, the four groups of settings that the menu has, and `Reset`, which open and close when
+    their title is tapped. After a form was submitted, its part is open. `Wi-Fi` is open at first when no network is
+    known.
+  The page works without anything from the internet.
+  `Wi-Fi` lists the visible networks to choose from, takes the name of a hidden one, and takes a password. It
+    lists the known networks, says which ones come from the settings file, and offers to forget the others.
+  Network names are escaped wherever they appear in the page, because anyone nearby can choose them.
+  A submitted form counts only with the random token of the current setup, so another web page cannot submit one.
+  A name or password that @Settings would not accept, and a new name while 5 networks are already added, are refused with
+    the reason before anything is tested.
+  A submitted network is tested through @WifiConnection. When the test passes, it is reported to be saved. When it fails,
+    the reason is shown, nothing is saved, and the page offers to save the network anyway or to try again.
+  The state and the result of a test are available as text for the screen, because the phone can lose the access point
+    during a test. The page follows them when the phone is still, or again, connected.
+  Each group shows its settings in effect, under the names they have in the menu, thresholds in the unit from @Settings,
+    and has its own `Save`. A submitted group is checked by @Settings.readFields.
+  A group with a missing or invalid value is refused as a whole, with what is wrong with each. A valid one that changes
+    something is reported to be stored, without a further question. What was typed stays in the form until it is stored
+    or another form is submitted.
+  `Reset` names the groups whose settings in effect differ from the settings file, and the added networks when there are
+    any, above the button that reports that all stored settings and added networks are to be cleared. Without any of
+    these it has no button.
+  Whether saving, forgetting and resetting succeeded is shown on the page, and as text for the screen.
+  Setup stays open after a change, also after a tested network was saved. It ends when it is closed, 2 seconds after
+    `Finish` was tapped on the page, which then says so, and after 10 minutes in which no phone joined and no form was
+    submitted. The access point and the page are then gone, and a network that was not saved is forgotten.
+  Requests are served outside the main loop, and closing does not wait for them.
+  Escaping, the QR text, forms, the page and the sequence of states with its time limits build and run on the host.
+
+Must not:
+  Show a Wi-Fi password on the page, or log one, including that of the access point.
+  Store networks or settings itself.
+  Offer to change the settings that only the settings file has: the unit, the Dexcom region and credentials, and the
+    time zone.
+
+Depends on:
+  @WifiConnection
+  @Settings
+  @ConfigMenu
+  @DNSServer
+  @httpd_start
+
+Exposes:
+  @WebSetup.start
+  @WebSetup.poll
+  @WebSetup.close
+  @WebSetup.takeRequest
+  @WebSetup.stored
+  @WebSetup.view
+
+Tasks:
+  [x] #1 Implement the access point, the page and the states.
+  [ ] #2 Check on the board that an iPhone and an Android phone open the page, also while the device is connected.
+  [ ] #3 Check on the board that a wrong password, a network out of range and a successful test are reported.
+  [x] #4 Change and reset the device's settings on the page, and end setup with `Finish`.
+  [ ] #5 Check on the board that each group saved on a phone applies at once, and that `Reset` and `Finish` work.
+
+Done when:
+  Escaping, the QR text, forms, the page and the states are covered by native tests that pass with `pio test -e native`.
+
+Scenario: add a network
+  Given setup is open and the phone shows the page
+  When the owner chooses `Hotel`, enters its password and the test passes
+  Then `Hotel` is reported to be saved
+  And setup stays open
+
+Scenario: wrong password
+  Given setup is open
+  When the test of a submitted network fails with `wrong password?`
+  Then that reason is shown and nothing is reported to be saved
+  And choosing to save anyway reports the network to be saved
+
+Scenario: setup left open
+  Given setup is open
+  When no phone joins and no form is submitted for 10 minutes
+  Then setup ends
+
+Scenario: change several settings
+  Given setup is open
+  When the owner saves `High` as `200` and then switches the reminders off
+  Then each group is reported to be stored when it is saved
+  And setup stays open for another 10 minutes
+
+Scenario: invalid settings
+  Given setup is open
+  When the owner saves `Low` as `190` and `High` as `180`
+  Then the page says that `High` must be above `Low` and shows what was typed
+  And nothing is reported to be stored
+
+Scenario: reset on the phone
+  Given the idle timeout was changed on the device and `Hotel` was added
+  When the owner opens `Reset`
+  Then `Night & idle` and the added networks are named, and nothing has changed yet
+  And tapping the button there reports that everything stored is to be cleared
+
+Scenario: finish
+  Given setup is open
+  When the owner taps `Finish`
+  Then the page says that setup is finished
+  And setup ends 2 seconds later

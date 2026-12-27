@@ -183,7 +183,7 @@ below describes the target state.
   (`FR-13`). Tapping a setting opens an editor with minus and plus buttons, or a page with its choices, that allow only
   valid values. A change applies only when it is saved, and then at once, without a restart. The menu closes by its
   close button or after 60 s without a touch, which drops an unsaved change. While the display is off, two fingers only
-  turn it on, like a tap.
+  turn it on, like a tap. The same settings can be changed on the phone page (`FR-23`).
     - **Source:** ISSUE-20; ISSUE-22; owner decisions, 2026-12-26 (list with an editor per threshold) and 2026-12-27
       (groups, a reminder switch that keeps the limits, the unit stays in the settings file); ASSUMPTION: the 60 s
       timeout and the step sizes, proposed by Claude
@@ -191,8 +191,8 @@ below describes the target state.
       SpecDD /src/orientation/orientation.sdd, SpecDD /src/src.sdd
     - **Verified by:** `AC-20`, `AC-22`
 
-- **FR-19 - MUST:** Settings saved in the menu survive a restart and override those in the settings file until the
-  owner resets all of them in the menu, after a confirmation, or changes a setting of the same group in the settings
+- **FR-19 - MUST:** Settings saved in the menu or on the phone page (`FR-23`) survive a restart and override those in the settings file until the
+  owner resets all of them there, after a confirmation, or changes a setting of the same group in the settings
   file. A change of the unit in the file does this for the thresholds.
     - **Source:** ISSUE-20; ISSUE-22; owner decisions, 2026-12-26 (reset asks to confirm, a newer edit of the file wins)
       and 2026-12-27 (one reset for all groups)
@@ -204,17 +204,18 @@ below describes the target state.
   ones. A network is saved after the device has joined it, or untested when the owner chooses that after a failed test,
   for a network that is not in range. The result of the test is shown on the page and on the screen.
     - **Source:** ISSUE-23; owner decision, 2026-12-27 (phone web page)
-    - **Realized by:** SpecDD /src/wifisetup/wifisetup.sdd, SpecDD /src/wifi/wifi.sdd, SpecDD /src/display/display.sdd
+    - **Realized by:** SpecDD /src/websetup/websetup.sdd, SpecDD /src/wifi/wifi.sdd, SpecDD /src/display/display.sdd
     - **Verified by:** `AC-23`
 
-- **FR-21 - MUST:** Setup is started from `Wi-Fi` in the configuration menu (`FR-18`), which also lists the known networks
-  and forgets added ones. When the device has been offline for a minute, the status text points there. The access point
-  never opens by itself, except at startup when no network is known at all. It closes with the `Close` button, shortly
-  after a successful test, and after 10 minutes without use.
-    - **Source:** ISSUE-23; owner decision, 2026-12-27 (menu with a hint when offline); ASSUMPTION: the time limits,
-      proposed by Claude
-    - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/wifisetup/wifisetup.sdd, SpecDD /src/src.sdd
-    - **Verified by:** `AC-23`, `AC-24`
+- **FR-21 - MUST:** The phone page is started from `Phone setup` in the configuration menu (`FR-18`), which opens the
+  access point at once. When the device has been offline for a minute, the status text points there. The access point
+  never opens by itself, except at startup when no network is known at all. It stays open after a change, so that the
+  owner can make several, and closes with `Close` on the screen, with `Finish` on the page, and after 10 minutes without
+  use.
+    - **Source:** ISSUE-23; ISSUE-24; owner decisions, 2026-12-27 (menu with a hint when offline; `Phone setup` opens the
+      page directly; it stays open after a change); ASSUMPTION: the time limit, proposed by Claude
+    - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/websetup/websetup.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-23`, `AC-24`, `AC-26`
 
 - **FR-22 - MUST:** Added networks survive a restart and are used together with those of the settings file. For a name in
   both, the added password is used. They stay until the owner forgets them one by one or all at once with `Reset`
@@ -224,6 +225,15 @@ below describes the target state.
       ASSUMPTION: precedence, proposed by Claude
     - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd, SpecDD /src/src.sdd
     - **Verified by:** `AC-24`, `AC-25`
+
+- **FR-23 - MUST:** On the phone page the owner can also change every setting of the configuration menu, in the same four
+  groups (`FR-18`), and reset them together with the added networks (`FR-19`, `FR-22`). Each group is saved on its own,
+  is refused as a whole when a value is not valid, and applies at once. Before a reset, the page names what will change.
+  The settings of `DEC-20` are not on the page.
+    - **Source:** ISSUE-24; ASSUMPTION: one `Save` per group and one reset for everything, as in the menu, proposed by
+      Claude
+    - **Realized by:** SpecDD /src/websetup/websetup.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-26`, `AC-27`
 
 ## Quality Requirements
 
@@ -237,7 +247,7 @@ below describes the target state.
     - **Source:** owner confirmation, 2026-12-25 (the publisher account gives access to health data); owner decision,
       2026-12-27 (access point password on the screen)
     - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/settings/settings.sdd,
-      SpecDD /src/wifisetup/wifisetup.sdd
+      SpecDD /src/websetup/websetup.sdd
     - **Verified by:** `AC-9`
 
 ## Architecture
@@ -252,7 +262,8 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **glucose:** defines a reading, its trend, units and age. It depends on no other part.
 - **dexcom:** logs in, fetches readings and reports failures.
 - **wifi:** keeps the network connection up and reports its state.
-- **wifisetup:** runs the temporary access point and the setup page, and has wifi test new networks. Main stores them.
+- **websetup:** runs the temporary access point and the setup page, checks what is entered there, and has wifi test new
+  networks. Main stores and applies the changes.
 - **settings:** reads the configuration file from the microSD card, reports problems with it, and stores settings
   changed and Wi-Fi networks added on the device.
 - **menu:** decides what the configuration menu shows and what a touch in it does. The display draws it; main stores
@@ -309,7 +320,7 @@ over NTP (`DEC-7`).
     - **Source:** current configuration in `platformio.ini`
 - **DEC-6 - Keep settings on a microSD card**
     - **Decision:** All settings, including passwords, are kept on the microSD card in the device. The exceptions are
-      the settings changed in the on-device menu (`FR-18`, `DEC-19`) and added Wi-Fi networks (`FR-20`, `DEC-22`).
+      the settings changed on the device (`FR-18`, `FR-23`, `DEC-19`) and added Wi-Fi networks (`FR-20`, `DEC-22`).
     - **Alternatives:** The chip's internal non-volatile storage needs no card, but can only be edited through the
       device. A split keeps passwords inside and everything else on the card.
     - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
@@ -481,8 +492,8 @@ over NTP (`DEC-7`).
     - **Source:** ISSUE-20; ISSUE-22; owner decision, 2026-12-26 (a newer edit of the file wins); ASSUMPTION: one record
       per group, proposed by Claude
 
-- **DEC-20 - Keep the unit, the region, the time zone and the Dexcom credentials out of the menu**
-    - **Context:** ISSUE-22 extends the menu to the settings beyond the thresholds.
+- **DEC-20 - Keep the unit, the region, the time zone and the Dexcom credentials out of the menu and the phone page**
+    - **Context:** ISSUE-22 extends the menu to the settings beyond the thresholds, and ISSUE-24 the phone page.
     - **Decision:** These stay in the settings file only.
     - **Alternatives:** Changing the unit on the device, which would have to convert and round the thresholds or replace
       them by defaults.
@@ -490,20 +501,22 @@ over NTP (`DEC-7`).
       impractical to enter on the 1.8" screen, and the Dexcom password must not be stored in the chip.
     - **Source:** ISSUE-22; owner decision, 2026-12-27 (unit)
 
-- **DEC-21 - Set up Wi-Fi on a phone page over a temporary access point**
-    - **Context:** `FR-20`. A password has to be typed somewhere, and the setup channel carries it.
+- **DEC-21 - Set up Wi-Fi and change settings on a phone page over a temporary access point**
+    - **Context:** `FR-20`, `FR-23`. A password has to be typed somewhere, and the setup channel carries it.
     - **Decision:** The device opens a WPA2 access point with a new random name suffix and password each time and shows
       them as a QR code and as text. Its DNS server and redirects make the phone open the page by itself; the address
       `http://10.77.7.1` is shown as well. Only clients of the access point can reach the page. The page uses ESP-IDF's
       HTTP server, which runs in its own task. While setup is open the device makes no connection attempts of its own,
-      because the radio has one channel and each attempt would drop the phone.
-    - **Alternatives:** An on-screen keyboard, with keys about 3 mm wide; Bluetooth with Improv, which Safari on the iPhone
+      because the radio has one channel and each attempt would drop the phone. `Phone setup` in the menu leads straight to
+      the access point; known networks are listed and forgotten on the page only.
+    - **Alternatives:** A page of the menu before it that lists and forgets networks without a phone; closing 10 seconds
+      after a successful test, which would interrupt changing other settings; an on-screen keyboard, with keys about 3 mm wide; Bluetooth with Improv, which Safari on the iPhone
       does not support; the Arduino core's `WebServer`, which can block the main loop for several seconds; the usual
       address `192.168.4.1`, which collides with home networks such as those of eero routers.
     - **Consequences:** The page is plain HTTP inside the encrypted Wi-Fi link, and whoever sees the screen can join.
       The phone may drop off briefly during a test, so the screen shows the result too. After a failed test the device
-      stays offline until setup closes. Networks with a browser login of their own cannot be used.
-    - **Source:** ISSUE-23; owner decision, 2026-12-27 (phone page); ASSUMPTION: the details, proposed by Claude
+      stays offline until setup closes. Forgetting a single network needs a phone; `Reset` in the menu forgets all. Networks with a browser login of their own cannot be used.
+    - **Source:** ISSUE-23; ISSUE-24; owner decisions, 2026-12-27 (phone page, opened directly, stays open); ASSUMPTION: the details, proposed by Claude
 
 - **DEC-22 - Keep added Wi-Fi networks in the chip's non-volatile storage**
     - **Context:** `FR-22`. Until now no password was stored in the chip, and the settings file is read-only (`DEC-19`).
@@ -522,7 +535,8 @@ over NTP (`DEC-7`).
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
 - `SpecDD /src/wifi/wifi.sdd`: network choice, connection and reconnection.
-- `SpecDD /src/wifisetup/wifisetup.sdd`: the temporary access point and the setup page.
+- `SpecDD /src/websetup/websetup.sdd`: the temporary access point and the setup page for networks and
+  settings.
 - `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card, and settings and Wi-Fi networks stored on
   the device.
 - `SpecDD /src/menu/menu.sdd`: pages and buttons of the configuration menu.
@@ -584,11 +598,17 @@ over NTP (`DEC-7`).
   picture at once, and saving another brightness changes the screen at once.
 - **AC-23:** On an iPhone and an Android phone, scanning the QR code joins the access point and the setup page opens by
   itself or at the shown address. A wrong password is reported on the screen and nothing is saved. With the right one
-  the device reports the connection, the access point closes by itself and readings go on.
+  the device reports the connection and readings go on, while the page stays open. `Finish` closes the access point.
 - **AC-24:** With the Wi-Fi out of reach for over a minute, the status text points to the menu. An added network is still
-  used after a power cycle, and is gone after it is forgotten in the menu. `Reset` names the added networks and forgets
+  used after a power cycle, and is gone after it is forgotten on the phone page. `Reset` names the added networks and forgets
   all of them, while those of the settings file are still used.
-- **AC-25:** With a settings file without Wi-Fi keys and no added network, the device opens setup at startup.
+- **AC-25:** With a settings file without Wi-Fi keys and no added network, the device opens the phone setup at startup.
+- **AC-26:** In one phone setup, saving a threshold, switching reminders off, saving another brightness and rotation, and
+  saving a night time each apply at once and are still in effect after a power cycle. The page stays open until `Finish`
+  or `Close` is tapped, or for 10 minutes without use.
+- **AC-27:** With `Low` above `High`, or equal night times, the page says what is wrong and nothing changes. `Reset` on the
+  page names the changed groups and the added networks. After it, the values of the settings file are in effect and only
+  its networks are known.
 
 ## Risks
 

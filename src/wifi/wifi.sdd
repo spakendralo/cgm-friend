@@ -21,8 +21,8 @@ Must:
   With one network, the device connects to it directly, without a scan.
   A dropped connection is retried automatically, with no reboot or user action needed.
   While disconnected, a new connection attempt starts at least every 30 seconds, whatever the disconnect reason, except
-    while Wi-Fi setup is open.
-  While Wi-Fi setup is open, an existing connection is kept, and the radio is otherwise only used for what setup asks:
+    while web setup is open.
+  While web setup is open, an existing connection is kept, and the radio is otherwise only used for what setup asks:
     a list of the visible networks, strongest first, each name once, and tests of a network. Attempts resume when it
     closes.
   A test joins one network, listed or not, and gives its result within 20 seconds: connected, which includes an IP
@@ -63,7 +63,7 @@ Tasks:
   [x] #1 Connect at startup and set the clock over NTP, checked on the board.
   [ ] #2 Check the router restart scenario on the board.
   [ ] #3 Check the network switch scenarios on the board.
-  [x] #4 List visible networks and test a network for Wi-Fi setup, checked on the board.
+  [x] #4 List visible networks and test a network for web setup, checked on the board.
 
 Scenario: router restarts
   Given the device is connected

@@ -1,8 +1,10 @@
-#include "wifisetup.h"
+#include "websetup.h"
 
 #include <utility>
 
-namespace wifisetup {
+#include "../menu/menu.h"
+
+namespace websetup {
 
 namespace {
 
@@ -36,8 +38,8 @@ bool urlDecode(const std::string &text, std::string &out) {
   return true;
 }
 
-// The decoded value of a form field, or empty without one.
-bool formField(const std::string &body, const std::string &name, std::string &value) {
+// The decoded value of a form field, or empty without one. `found` tells which.
+bool formField(const std::string &body, const std::string &name, std::string &value, bool *found = nullptr) {
   value.clear();
   size_t pos = 0;
   while (pos <= body.size()) {
@@ -47,11 +49,76 @@ bool formField(const std::string &body, const std::string &name, std::string &va
     }
     const std::string field = body.substr(pos, end - pos);
     if (field.compare(0, name.size() + 1, name + "=") == 0) {
+      if (found != nullptr) {
+        *found = true;
+      }
       return urlDecode(field.substr(name.size() + 1), value);
     }
     pos = end + 1;
   }
   return true;
+}
+
+// The name of a group in a form.
+const char *formName(Settings::Group group) {
+  switch (group) {
+    case Settings::Group::Thresholds: return "thresholds";
+    case Settings::Group::Reminders: return "reminders";
+    case Settings::Group::Display: return "display";
+    case Settings::Group::NightIdle: break;
+  }
+  return "night";
+}
+
+// How the page shows a setting: under the name it has in the menu, as a text, number, time or list.
+struct FieldStyle {
+  const char *key;
+  ConfigMenu::Item item;
+  const char *type;  // of the input, or null for a list of `choices`
+  int max;           // for a number
+  const char *note;
+  std::vector<std::pair<const char *, const char *>> choices;  // value and label
+};
+
+const std::vector<FieldStyle> &fieldStyles() {
+  using Item = ConfigMenu::Item;
+  static const std::vector<FieldStyle> STYLES = {
+      {"urgent_low", Item::VeryLow, "text", 0, "", {}},
+      {"low", Item::Low, "text", 0, "", {}},
+      {"high", Item::High, "text", 0, "", {}},
+      {"very_high", Item::VeryHigh, "text", 0, "", {}},
+      {"reminders", Item::RemindersOn, nullptr, 0, "", {{"on", "On"}, {"off", "Off"}}},
+      {"high_reminder_minutes", Item::HighReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},
+      {"low_reminder_minutes", Item::LowReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},
+      {"brightness", Item::Brightness, nullptr, 0, "at startup",
+       {{"high", "High"}, {"medium", "Medium"}, {"low", "Low"}}},
+      {"rotation", Item::Rotation, nullptr, 0, "",
+       {{"auto", "Auto"}, {"0", "0 (upright)"}, {"180", "180 (upside down)"}}},
+      {"night_start", Item::NightStart, "time", 0, "", {}},
+      {"night_end", Item::NightEnd, "time", 0, "", {}},
+      {"idle_off_hours", Item::IdleOff, "number", Settings::IDLE_OFF_HOURS_MAX, "daytime hours without a touch, 0 = never",
+       {}},
+  };
+  return STYLES;
+}
+
+const FieldStyle &styleOf(const std::string &key) {
+  for (const FieldStyle &style : fieldStyles()) {
+    if (key == style.key) {
+      return style;
+    }
+  }
+  return fieldStyles().front();  // not reached: every field has a style
+}
+
+// A problem with a setting, by the names on the page: `High must be above Low`.
+std::string problemText(const SettingsProblem &problem) {
+  std::string reason = problem.reason;
+  const std::string above = "must be above ";
+  if (reason.compare(0, above.size(), above) == 0) {
+    reason = above + ConfigMenu::name(styleOf(reason.substr(above.size())).item);
+  }
+  return std::string(ConfigMenu::name(styleOf(problem.where).item)) + " " + reason;
 }
 
 std::string quoted(const std::string &ssid) {
@@ -111,14 +178,40 @@ Command parseCommand(const std::string &body, const std::string &token) {
     command.network.ssid = ssid;
   } else if (action == "survey") {
     command.kind = Command::Kind::Survey;
+  } else if (action == "reset") {
+    command.kind = Command::Kind::Reset;
+  } else if (action == "finish") {
+    command.kind = Command::Kind::Finish;
+  } else if (action == "store") {
+    std::string name;
+    if (!formField(body, "group", name)) {
+      return command;
+    }
+    for (Settings::Group group : Settings::GROUPS) {
+      if (name != formName(group)) {
+        continue;
+      }
+      for (Settings::Field field : Settings::fields(group, GlucoseUnit::MgDl, Settings().adjustable())) {
+        bool found = false;
+        if (!formField(body, field.key, field.value, &found)) {
+          return Command();
+        }
+        if (found) {
+          command.fields.push_back(field);
+        }
+      }
+      command.kind = Command::Kind::Store;
+      command.group = group;
+    }
   }
   return command;
 }
 
-void Flow::begin(uint32_t nowMillis, const std::vector<Known> &known) {
+void Flow::begin(uint32_t nowMillis, const std::vector<Known> &known, const Device &device) {
   *this = Flow();
   phase_ = Phase::Starting;
   known_ = known;
+  device_ = device;
   lastUseMs_ = nowMillis;
 }
 
@@ -149,12 +242,37 @@ void Flow::store(Action action, const std::string &message) {
   say(message);
 }
 
+bool Flow::hasAddedNetworks() const {
+  for (const Known &k : known_) {
+    if (!k.fromFile) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<Settings::Field> Flow::fields(Settings::Group group) const {
+  std::vector<Settings::Field> fields = Settings::fields(group, device_.unit, device_.active);
+  if (last_.kind == Command::Kind::Store && last_.group == group) {
+    for (Settings::Field &field : fields) {
+      for (const Settings::Field &typed : last_.fields) {
+        if (typed.key == field.key) {
+          field.value = typed.value;
+        }
+      }
+    }
+  }
+  return fields;
+}
+
 void Flow::command(uint32_t nowMillis, const Command &command) {
-  if ((phase_ != Phase::Ready && phase_ != Phase::Connected) || command.kind == Command::Kind::None) {
+  if (phase_ != Phase::Ready || command.kind == Command::Kind::None) {
     return;
   }
   lastUseMs_ = nowMillis;
-  phase_ = Phase::Ready;
+  last_ = Command();
+  last_.kind = command.kind;
+  last_.group = command.group;
   if (command.kind == Command::Kind::SaveAnyway) {
     if (canSaveAnyway_) {
       canSaveAnyway_ = false;
@@ -165,6 +283,34 @@ void Flow::command(uint32_t nowMillis, const Command &command) {
   canSaveAnyway_ = false;
   passed_ = false;
   network_ = command.network;
+  switch (command.kind) {
+    case Command::Kind::Add: addNetwork(); break;
+    case Command::Kind::Forget:
+      for (const Known &k : known_) {
+        if (!k.fromFile && k.ssid == network_.ssid) {
+          store(Action::Forget, "Forgetting " + quoted(network_.ssid) + "...");
+          break;
+        }
+      }
+      break;
+    case Command::Kind::Survey:
+      phase_ = Phase::Surveying;
+      action_ = Action::Survey;
+      say("Looking for networks...");
+      break;
+    case Command::Kind::Store: storeGroup(command.fields); break;
+    case Command::Kind::Reset: store(Action::Clear, "Resetting..."); break;
+    case Command::Kind::Finish:
+      phase_ = Phase::Finished;
+      finishedMs_ = nowMillis;
+      say("Phone setup is finished.");
+      break;
+    case Command::Kind::SaveAnyway:
+    case Command::Kind::None: break;
+  }
+}
+
+void Flow::addNetwork() {
   size_t added = 0;
   bool isAdded = false;
   for (const Known &k : known_) {
@@ -173,35 +319,37 @@ void Flow::command(uint32_t nowMillis, const Command &command) {
       isAdded = isAdded || k.ssid == network_.ssid;
     }
   }
-  switch (command.kind) {
-    case Command::Kind::Add: {
-      const char *wrongName = Settings::ssidProblem(network_.ssid);
-      const char *wrongPassword = Settings::wifiPasswordProblem(network_.password);
-      if (wrongName != nullptr) {
-        say(std::string("The network name ") + wrongName + ".", true);
-      } else if (wrongPassword != nullptr) {
-        say(std::string("The password ") + wrongPassword + ".", true);
-      } else if (!isAdded && added >= Settings::MAX_ADDED_NETWORKS) {
-        say(std::to_string(added) + " networks are already added. Forget one of them first.", true);
-      } else {
-        phase_ = Phase::Testing;
-        action_ = Action::Test;
-        say("Connecting to " + quoted(network_.ssid) + "...");
-      }
-      break;
+  const char *wrongName = Settings::ssidProblem(network_.ssid);
+  const char *wrongPassword = Settings::wifiPasswordProblem(network_.password);
+  if (wrongName != nullptr) {
+    say(std::string("The network name ") + wrongName + ".", true);
+  } else if (wrongPassword != nullptr) {
+    say(std::string("The password ") + wrongPassword + ".", true);
+  } else if (!isAdded && added >= Settings::MAX_ADDED_NETWORKS) {
+    say(std::to_string(added) + " networks are already added. Forget one of them first.", true);
+  } else {
+    phase_ = Phase::Testing;
+    action_ = Action::Test;
+    say("Connecting to " + quoted(network_.ssid) + "...");
+  }
+}
+
+void Flow::storeGroup(const std::vector<Settings::Field> &typed) {
+  const std::string name = ConfigMenu::name(last_.group);
+  values_ = device_.active;
+  const std::vector<SettingsProblem> problems = Settings::readFields(last_.group, device_.unit, typed, values_);
+  if (!problems.empty()) {
+    last_.fields = typed;
+    std::string message = name + " not saved.";
+    for (const SettingsProblem &problem : problems) {
+      message += " " + problemText(problem) + ".";
     }
-    case Command::Kind::Forget:
-      if (isAdded) {
-        store(Action::Forget, "Forgetting " + quoted(network_.ssid) + "...");
-      }
-      break;
-    case Command::Kind::Survey:
-      phase_ = Phase::Surveying;
-      action_ = Action::Survey;
-      say("Looking for networks...");
-      break;
-    case Command::Kind::SaveAnyway:
-    case Command::Kind::None: break;
+    say(message, true);
+  } else if (Settings::sameGroup(last_.group, values_, device_.active)) {
+    say(name + ": nothing changed.");
+  } else {
+    last_.fields = typed;  // until they are stored
+    store(Action::Store, "Saving " + name + "...");
   }
 }
 
@@ -232,6 +380,18 @@ void Flow::stored(uint32_t nowMillis, bool ok) {
   }
   lastUseMs_ = nowMillis;
   phase_ = Phase::Ready;
+  if (storing_ == Action::Store) {
+    const std::string group = ConfigMenu::name(last_.group);
+    if (ok) {
+      last_.fields.clear();
+    }
+    say(ok ? group + " saved." : "Could not save " + group + ".", !ok);
+    return;
+  }
+  if (storing_ == Action::Clear) {
+    say(ok ? "Reset. The settings file is in effect again." : "Could not reset.", !ok);
+    return;
+  }
   const std::string name = quoted(network_.ssid);
   if (storing_ == Action::Forget) {
     say(ok ? "Forgot " + name + "." : "Could not forget " + name + ".", !ok);
@@ -240,8 +400,6 @@ void Flow::stored(uint32_t nowMillis, bool ok) {
     say("Could not save " + name + ".", true);
     return;  // the network is still needed for another try
   } else if (passed_) {
-    phase_ = Phase::Connected;
-    connectedMs_ = nowMillis;
     say("Connected to " + name + " and saved.");
   } else {
     say("Saved " + name + " without a test.");
@@ -254,7 +412,7 @@ void Flow::phoneJoined(uint32_t nowMillis) {
 }
 
 void Flow::poll(uint32_t nowMillis) {
-  if (phase_ == Phase::Connected && nowMillis - connectedMs_ >= CLOSE_AFTER_SUCCESS_MS) {
+  if (phase_ == Phase::Finished && nowMillis - finishedMs_ >= FINISH_DELAY_MS) {
     end();
   } else if ((phase_ == Phase::Ready || phase_ == Phase::Broken) && nowMillis - lastUseMs_ >= IDLE_LIMIT_MS) {
     end();
@@ -275,16 +433,18 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
                        uint32_t version) {
   std::string page =
       "<!doctype html><html lang=en><head><meta charset=utf-8>"
-      "<meta name=viewport content='width=device-width,initial-scale=1'><title>dexcom-friend Wi-Fi</title><style>"
+      "<meta name=viewport content='width=device-width,initial-scale=1'><title>dexcom-friend setup</title><style>"
       "body{font:17px system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#111;color:#eee}"
-      "h1{font-size:22px}h2{font-size:18px;margin-top:28px}label{display:block;margin:14px 0 4px}"
-      "select,input[type=text],input[type=password]{width:100%;box-sizing:border-box;font:inherit;padding:10px;"
+      ":root{color-scheme:dark}h1{font-size:22px}h2{font-size:17px;margin:24px 0 4px}"
+      "details{border-top:1px solid #333}details:last-of-type{border-bottom:1px solid #333}details[open]{"
+      "padding-bottom:18px}summary{font-size:19px;padding:14px 0;cursor:pointer}label{display:block;margin:14px 0 4px}"
+      "select,input:not([type=checkbox]){width:100%;box-sizing:border-box;font:inherit;padding:10px;"
       "background:#222;color:#eee;border:1px solid #666;border-radius:8px}"
       "button{font:inherit;padding:10px 16px;border:0;border-radius:8px;background:#06c;color:#fff;margin-top:14px}"
-      "button.minor{background:#444}.known{display:flex;justify-content:space-between;align-items:center;gap:12px;"
+      "button.minor{background:#444}button.danger{background:#a22}.known{display:flex;justify-content:space-between;align-items:center;gap:12px;"
       "padding:6px 0;border-bottom:1px solid #333;overflow-wrap:anywhere}.known button{margin:0}"
       ".note{padding:12px;border-radius:8px;background:#143}.note.problem{background:#622}.muted{color:#aaa}"
-      "</style></head><body><h1>dexcom-friend Wi-Fi</h1>";
+      "</style></head><body><h1>dexcom-friend setup</h1>";
   if (!flow.message().empty()) {
     page += std::string("<p role=status class='note") + (flow.isProblem() ? " problem" : "") + "'>" +
             escapeHtml(flow.message()) + "</p>";
@@ -303,10 +463,22 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
         std::to_string(version) + "')location.replace('/')}).catch(function(){})},1500)</script></body></html>";
     return page;
   }
+  if (flow.phase() == Phase::Finished) {
+    return page + "<p>The device's Wi-Fi closes now. You can close this page.</p></body></html>";
+  }
   if (flow.canSaveAnyway()) {
     page += form("anyway") + "<button class=minor>Save " + escapeHtml(flow.network().ssid) + " anyway</button></form>";
   }
 
+  // One part of the page. The one last used is open.
+  using Kind = Command::Kind;
+  const Command &last = flow.last();
+  auto part = [&](const std::string &title, bool open) {
+    page += std::string("<details") + (open ? " open" : "") + "><summary>" + escapeHtml(title) + "</summary>";
+  };
+
+  part("Wi-Fi", last.kind == Kind::Add || last.kind == Kind::SaveAnyway || last.kind == Kind::Forget ||
+                    last.kind == Kind::Survey || (last.kind == Kind::None && flow.known().empty()));
   page += "<h2>Add a network</h2>" + form("add") + "<label for=ssid>Network</label><select id=ssid name=ssid>";
   for (const WifiConnection::Visible &v : visible) {
     const std::string name = escapeHtml(v.ssid);
@@ -337,10 +509,59 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
   if (flow.known().empty()) {
     page += "<p class=muted>None yet.</p>";
   }
+  page += "</details>";
+
+  const Device &device = flow.device();
+  for (Settings::Group group : Settings::GROUPS) {
+    part(ConfigMenu::name(group), last.kind == Kind::Store && last.group == group);
+    page += form("store") + "<input type=hidden name=group value=" + formName(group) + ">";
+    for (const Settings::Field &field : flow.fields(group)) {
+      const FieldStyle &style = styleOf(field.key);
+      const bool threshold = group == Settings::Group::Thresholds;
+      const bool mmol = device.unit == GlucoseUnit::MmolL;
+      const std::string note = threshold ? (mmol ? "mmol/L" : "mg/dL") : style.note;
+      page += "<label for=" + field.key + ">" + ConfigMenu::name(style.item) +
+              (note.empty() ? "" : " <span class=muted>(" + note + ")</span>") + "</label>";
+      const std::string names = " id=" + field.key + " name=" + field.key;
+      if (style.type == nullptr) {
+        page += "<select" + names + ">";
+        for (const auto &choice : style.choices) {
+          page += std::string("<option value=") + choice.first + (field.value == choice.first ? " selected" : "") + ">" +
+                  choice.second + "</option>";
+        }
+        page += "</select>";
+        continue;
+      }
+      page += "<input" + names + " type=" + style.type + " required value='" + escapeHtml(field.value) + "'";
+      if (threshold) {
+        page += std::string(" maxlength=4 autocomplete=off inputmode=") + (mmol ? "decimal" : "numeric");
+      } else if (style.max > 0) {
+        page += " min=0 max=" + std::to_string(style.max);
+      }
+      page += ">";
+    }
+    page += "<button>Save</button></form></details>";
+  }
+
+  part("Reset", false);
+  const std::vector<Settings::Group> changed = Settings::changedGroups(device.active, device.file);
+  if (changed.empty() && !flow.hasAddedNetworks()) {
+    page += "<p class=muted>Nothing changed on the device.</p>";
+  } else {
+    page += "<p>Goes back to dexcom-friend.cfg for:</p><ul>";
+    for (Settings::Group group : changed) {
+      page += "<li>" + escapeHtml(ConfigMenu::name(group)) + "</li>";
+    }
+    page += std::string(flow.hasAddedNetworks() ? "<li>Added Wi-Fi networks, which are forgotten</li>" : "") + "</ul>" +
+            form("reset") + "<button class=danger>Reset all of these</button></form>";
+  }
+  page += "</details>";
+
+  page += form("finish") + "<button class=minor>Finish</button></form>";
   return page + "</body></html>";
 }
 
-}  // namespace wifisetup
+}  // namespace websetup
 
 #ifdef ARDUINO
 
@@ -370,7 +591,7 @@ std::mutex sharedMutex;
 std::string sharedPage;
 std::string sharedToken;
 uint32_t sharedVersion = 0;
-wifisetup::Command sharedCommand;  // submitted, not yet taken by the main loop
+websetup::Command sharedCommand;  // submitted, not yet taken by the main loop
 
 std::string randomText(size_t length, const char *alphabet) {
   const size_t count = strlen(alphabet);
@@ -405,7 +626,7 @@ esp_err_t onOpen(httpd_handle_t, int fd) {
 #endif
   }
   IPAddress own;
-  own.fromString(wifisetup::ADDRESS);
+  own.fromString(websetup::ADDRESS);
   const bool local = address[0] == own[0] && address[1] == own[1] && address[2] == own[2];
   return local ? ESP_OK : ESP_FAIL;
 }
@@ -449,9 +670,9 @@ esp_err_t onPost(httpd_req_t *request) {
   uint32_t before;
   {
     std::lock_guard<std::mutex> lock(sharedMutex);
-    const wifisetup::Command command = wifisetup::parseCommand(body, sharedToken);
+    const websetup::Command command = websetup::parseCommand(body, sharedToken);
     before = sharedVersion;
-    if (command.kind != wifisetup::Command::Kind::None) {
+    if (command.kind != websetup::Command::Kind::None) {
       sharedCommand = command;
     }
   }
@@ -512,11 +733,11 @@ void stopServer() {
 
 }  // namespace
 
-void WifiSetup::start(const std::vector<wifisetup::Known> &known) {
+void WebSetup::start(const std::vector<websetup::Known> &known, const websetup::Device &device) {
   if (isActive()) {
     return;
   }
-  flow_.begin(millis(), known);
+  flow_.begin(millis(), known, device);
   request_ = Request();
   // Without letters and digits that look alike.
   name_ = "dexcom-friend-" + randomText(4, "0123456789");
@@ -524,14 +745,14 @@ void WifiSetup::start(const std::vector<wifisetup::Known> &known) {
   token_ = randomText(20, "abcdefghjkmnpqrstuvwxyz23456789");
   opened_ = false;
   phones_ = 0;
-  Serial.println("Wi-Fi setup: starting");
+  Serial.println("Web setup: starting");
   wifi_.setSetupOpen(true);
   wifi_.startSurvey();
 }
 
-bool WifiSetup::open() {
+bool WebSetup::open() {
   IPAddress address;
-  address.fromString(wifisetup::ADDRESS);
+  address.fromString(websetup::ADDRESS);
   if (!WiFi.mode(WIFI_AP_STA) || !WiFi.softAPConfig(address, address, IPAddress(255, 255, 255, 0),
                                                       IPAddress(), address)) {
     return false;
@@ -542,7 +763,7 @@ bool WifiSetup::open() {
          startServer();
 }
 
-void WifiSetup::close() {
+void WebSetup::close() {
   if (!isActive()) {
     return;
   }
@@ -555,24 +776,24 @@ void WifiSetup::close() {
     std::lock_guard<std::mutex> lock(sharedMutex);
     sharedPage.clear();
     sharedToken.clear();
-    sharedCommand = wifisetup::Command();
+    sharedCommand = websetup::Command();
   }
   password_.clear();
   opened_ = false;
-  Serial.println("Wi-Fi setup: closed");
+  Serial.println("Web setup: closed");
   wifi_.setSetupOpen(false);
 }
 
-void WifiSetup::publish() {
-  const std::string page = wifisetup::renderPage(flow_, wifi_.survey(), token_, version_ + 1);
+void WebSetup::publish() {
+  const std::string page = websetup::renderPage(flow_, wifi_.survey(), token_, version_ + 1);
   std::lock_guard<std::mutex> lock(sharedMutex);
   sharedVersion = ++version_;
   sharedPage = page;
   sharedToken = token_;
 }
 
-void WifiSetup::poll() {
-  using wifisetup::Phase;
+void WebSetup::poll() {
+  using websetup::Phase;
   if (!isActive()) {
     return;
   }
@@ -581,7 +802,7 @@ void WifiSetup::poll() {
     if (flow_.phase() == Phase::Starting && !wifi_.isSurveying() && !stopping) {
       opened_ = open();
       if (!opened_) {
-        Serial.println("Wi-Fi setup: the access point could not be opened");
+        Serial.println("Web setup: the access point could not be opened");
       }
       flow_.opened(now, opened_);
       publish();
@@ -594,12 +815,12 @@ void WifiSetup::poll() {
     phones_ = phones;
 
     bool changed = false;
-    wifisetup::Command command;
+    websetup::Command command;
     {
       std::lock_guard<std::mutex> lock(sharedMutex);
       std::swap(command, sharedCommand);
     }
-    if (command.kind != wifisetup::Command::Kind::None) {
+    if (command.kind != websetup::Command::Kind::None) {
       flow_.command(now, command);
       changed = true;
     }
@@ -612,46 +833,54 @@ void WifiSetup::poll() {
         wifi_.test() != WifiConnection::Test::None) {
       const bool passed = wifi_.test() == WifiConnection::Test::Passed;
       // A result of an earlier test is not taken for this one: the test starts below, in the pass of its command.
-      if (command.kind == wifisetup::Command::Kind::None) {
+      if (command.kind == websetup::Command::Kind::None) {
         flow_.tested(passed, wifi_.testReason());
         changed = true;
       }
     }
     switch (flow_.takeAction()) {
-      case wifisetup::Flow::Action::None: break;
-      case wifisetup::Flow::Action::Survey:
+      case websetup::Flow::Action::None: break;
+      case websetup::Flow::Action::Survey:
         wifi_.startSurvey();
         surveyStarted_ = true;
         break;
-      case wifisetup::Flow::Action::Test: wifi_.startTest(flow_.network()); break;
-      case wifisetup::Flow::Action::Save: request_ = {Request::Kind::Save, flow_.network()}; break;
-      case wifisetup::Flow::Action::Forget: request_ = {Request::Kind::Forget, flow_.network()}; break;
+      case websetup::Flow::Action::Test: wifi_.startTest(flow_.network()); break;
+      case websetup::Flow::Action::Save: request(Request::Kind::Save); break;
+      case websetup::Flow::Action::Forget: request(Request::Kind::Forget); break;
+      case websetup::Flow::Action::Store: request(Request::Kind::Store); break;
+      case websetup::Flow::Action::Clear: request(Request::Kind::Clear); break;
     }
-    if (changed) {
+    // While storing, the page waits for stored(), which follows at once, so the phone gets the result right away.
+    if (changed && flow_.phase() != Phase::Storing) {
       publish();
     }
   }
   flow_.poll(now);
   if (!flow_.isActive()) {
     // The time is up. close() does nothing for an ended flow, so hand it one that is not.
-    flow_.begin(now, {});
+    flow_.begin(now, {}, {});
     close();
   }
 }
 
-WifiSetup::Request WifiSetup::takeRequest() {
+void WebSetup::request(Request::Kind kind) {
+  request_ = {kind, flow_.network(), flow_.group(), flow_.values()};
+}
+
+WebSetup::Request WebSetup::takeRequest() {
   Request request;
   std::swap(request, request_);
   return request;
 }
 
-void WifiSetup::stored(bool ok, const std::vector<wifisetup::Known> &known) {
+void WebSetup::stored(bool ok, const std::vector<websetup::Known> &known, const Settings::Adjustable &active) {
   flow_.setKnown(known);
+  flow_.setActive(active);
   flow_.stored(millis(), ok);
   publish();
 }
 
-WifiSetup::View WifiSetup::view() const {
+WebSetup::View WebSetup::view() const {
   View view;
   view.phase = flow_.phase();
   view.phoneJoined = phones_ > 0;

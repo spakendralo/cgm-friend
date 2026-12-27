@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include <cstddef>
+#include <functional>
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -29,6 +30,9 @@ constexpr const char *KEY_IDLE_OFF_HOURS = "idle_off_hours";
 constexpr const char *KEY_ROTATION = "rotation";
 constexpr const char *KEY_HIGH_REMINDER_MINUTES = "high_reminder_minutes";
 constexpr const char *KEY_LOW_REMINDER_MINUTES = "low_reminder_minutes";
+
+// Not a key of the file, which reports it as unknown: the switch exists only on the device.
+constexpr const char *FIELD_REMINDERS = "reminders";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -244,6 +248,111 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Glucos
   return false;
 }
 
+// The text of an enum setting, in the order of the enum's numbers.
+constexpr const char *BRIGHTNESS_TEXT[] = {"high", "medium", "low"};
+constexpr const char *ROTATION_TEXT[] = {"auto", "0", "180"};
+
+template <typename T>
+bool parseChoice(const std::string &s, const char *const (&texts)[3], T &out) {
+  for (int i = 0; i < 3; ++i) {
+    if (s == texts[i]) {
+      out = static_cast<T>(i);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Reads the given settings of a group into `a` and reports what is wrong with them. `value` gives the text for a key, or
+// null when it is not given; that setting then stays as it is.
+void readGroup(Settings::Group group, GlucoseUnit unit,
+               const std::function<const std::string *(const char *key)> &value, Settings::Adjustable &a,
+               std::vector<SettingsProblem> &problems) {
+  auto problem = [&problems](const char *key, const std::string &reason) { problems.push_back({key, reason}); };
+  switch (group) {
+    case Settings::Group::Thresholds: {
+      const char *keys[] = {KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH};
+      int16_t *targets[] = {&a.thresholds.urgentLow, &a.thresholds.low, &a.thresholds.high, &a.thresholds.veryHigh};
+      const bool mmol = unit == GlucoseUnit::MmolL;
+      bool allValid = true;
+      for (size_t i = 0; i < 4; ++i) {
+        const std::string *v = value(keys[i]);
+        if (v != nullptr && !(mmol ? parseMmolTenths(*v, *targets[i]) : parseMgdl(*v, *targets[i]))) {
+          allValid = false;
+          problem(keys[i], mmol ? "must be 2,2 to 22,2 with at most one decimal"
+                                : "must be a whole number from 40 to 400");
+        }
+      }
+      for (size_t i = 1; allValid && i < 4; ++i) {
+        if (*targets[i] <= *targets[i - 1]) {
+          problem(keys[i], std::string("must be above ") + keys[i - 1]);
+        }
+      }
+      break;
+    }
+    case Settings::Group::Reminders: {
+      if (const std::string *v = value(FIELD_REMINDERS)) {
+        if (*v == "on" || *v == "off") {
+          a.remindersOn = *v == "on";
+        } else {
+          problem(FIELD_REMINDERS, "must be on or off");
+        }
+      }
+      auto limit = [&](const char *key, uint16_t &target) {
+        const std::string *v = value(key);
+        if (v != nullptr && !parseCount(*v, Settings::REMINDER_MINUTES_MAX, target)) {
+          problem(key, "must be a whole number of minutes from 0 to 300");
+        }
+      };
+      limit(KEY_HIGH_REMINDER_MINUTES, a.highReminderMinutes);
+      limit(KEY_LOW_REMINDER_MINUTES, a.lowReminderMinutes);
+      break;
+    }
+    case Settings::Group::Display: {
+      const std::string *v = value(KEY_BRIGHTNESS);
+      if (v != nullptr && !parseChoice(*v, BRIGHTNESS_TEXT, a.brightness)) {
+        problem(KEY_BRIGHTNESS, "must be high, medium or low");
+      }
+      v = value(KEY_ROTATION);
+      if (v != nullptr && !parseChoice(*v, ROTATION_TEXT, a.rotation)) {
+        problem(KEY_ROTATION, "must be auto, 0 or 180");
+      }
+      break;
+    }
+    case Settings::Group::NightIdle: {
+      bool nightValid = true;
+      auto nightTime = [&](const char *key, uint16_t &target) {
+        const std::string *v = value(key);
+        if (v != nullptr && !parseTimeOfDay(*v, target)) {
+          nightValid = false;
+          problem(key, "must be a time from 00:00 to 23:59, such as 22:00");
+        }
+      };
+      nightTime(KEY_NIGHT_START, a.nightStartMinute);
+      nightTime(KEY_NIGHT_END, a.nightEndMinute);
+      if (nightValid && a.nightStartMinute == a.nightEndMinute) {
+        problem(value(KEY_NIGHT_END) != nullptr ? KEY_NIGHT_END : KEY_NIGHT_START,
+                "must differ from the other night time");
+      }
+      const std::string *v = value(KEY_IDLE_OFF_HOURS);
+      if (v != nullptr && !parseCount(*v, Settings::IDLE_OFF_HOURS_MAX, a.idleOffHours)) {
+        problem(KEY_IDLE_OFF_HOURS, "must be a whole number of hours from 0 to 99");
+      }
+      break;
+    }
+  }
+}
+
+std::string thresholdText(int16_t value, GlucoseUnit unit) {
+  return unit == GlucoseUnit::MmolL ? std::to_string(value / 10) + "," + std::to_string(value % 10)
+                                    : std::to_string(value);
+}
+
+std::string timeText(uint16_t minute) {
+  auto twoDigits = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+  return twoDigits(minute / 60) + ":" + twoDigits(minute % 60);
+}
+
 }  // namespace
 
 constexpr Settings::Group Settings::GROUPS[];
@@ -280,6 +389,67 @@ void Settings::adjust(const Adjustable &values) {
 
 bool Settings::sameGroup(Group group, const Adjustable &a, const Adjustable &b) {
   return groupValues(group, a) == groupValues(group, b);
+}
+
+std::vector<Settings::Group> Settings::changedGroups(const Adjustable &a, const Adjustable &b) {
+  std::vector<Group> changed;
+  for (Group group : GROUPS) {
+    if (!sameGroup(group, a, b)) {
+      changed.push_back(group);
+    }
+  }
+  return changed;
+}
+
+std::vector<Settings::Field> Settings::fields(Group group, GlucoseUnit unit, const Adjustable &a) {
+  switch (group) {
+    case Group::Thresholds:
+      return {{KEY_VERY_HIGH, thresholdText(a.thresholds.veryHigh, unit)},
+              {KEY_HIGH, thresholdText(a.thresholds.high, unit)},
+              {KEY_LOW, thresholdText(a.thresholds.low, unit)},
+              {KEY_URGENT_LOW, thresholdText(a.thresholds.urgentLow, unit)}};
+    case Group::Reminders:
+      return {{FIELD_REMINDERS, a.remindersOn ? "on" : "off"},
+              {KEY_HIGH_REMINDER_MINUTES, std::to_string(a.highReminderMinutes)},
+              {KEY_LOW_REMINDER_MINUTES, std::to_string(a.lowReminderMinutes)}};
+    case Group::Display:
+      return {{KEY_BRIGHTNESS, BRIGHTNESS_TEXT[static_cast<int>(a.brightness)]},
+              {KEY_ROTATION, ROTATION_TEXT[static_cast<int>(a.rotation)]}};
+    case Group::NightIdle: break;
+  }
+  return {{KEY_NIGHT_START, timeText(a.nightStartMinute)},
+          {KEY_NIGHT_END, timeText(a.nightEndMinute)},
+          {KEY_IDLE_OFF_HOURS, std::to_string(a.idleOffHours)}};
+}
+
+std::vector<SettingsProblem> Settings::readFields(Group group, GlucoseUnit unit, const std::vector<Field> &given,
+                                                  Adjustable &values) {
+  std::vector<Field> trimmed = given;
+  for (Field &field : trimmed) {
+    field.value = trim(field.value);
+  }
+  auto value = [&trimmed](const std::string &key) -> const std::string * {
+    for (const Field &field : trimmed) {
+      if (field.key == key) {
+        return &field.value;
+      }
+    }
+    return nullptr;
+  };
+  std::vector<SettingsProblem> problems;
+  for (const Field &field : fields(group, unit, values)) {
+    if (value(field.key) == nullptr) {
+      problems.push_back({field.key, "is missing"});
+    }
+  }
+  Adjustable read = values;
+  if (problems.empty()) {
+    readGroup(group, unit, value, read, problems);
+  }
+  if (problems.empty()) {
+    values = read;
+  }
+  return problems;
 }
 
 std::vector<uint8_t> Settings::encodeStored(Group group, GlucoseUnit unit, const Adjustable &values,
@@ -510,19 +680,6 @@ SettingsResult Settings::parse(const std::string &text) {
     }
   }
 
-  if (has(KEY_BRIGHTNESS)) {
-    const std::string &v = value(KEY_BRIGHTNESS);
-    if (v == "high") {
-      s.brightness = Brightness::High;
-    } else if (v == "medium") {
-      s.brightness = Brightness::Medium;
-    } else if (v == "low") {
-      s.brightness = Brightness::Low;
-    } else {
-      problem(KEY_BRIGHTNESS, "must be high, medium or low");
-    }
-  }
-
   if (has(KEY_TIMEZONE)) {
     if (TimeZone::parse(value(KEY_TIMEZONE), s.timeZone)) {
       s.hasTimeZone = true;
@@ -530,44 +687,6 @@ SettingsResult Settings::parse(const std::string &text) {
       problem(KEY_TIMEZONE, "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3");
     }
   }
-
-  bool nightValid = true;
-  auto nightTime = [&](const char *key, uint16_t &target) {
-    if (has(key) && !parseTimeOfDay(value(key), target)) {
-      nightValid = false;
-      problem(key, "must be a time from 00:00 to 23:59, such as 22:00");
-    }
-  };
-  nightTime(KEY_NIGHT_START, s.nightStartMinute);
-  nightTime(KEY_NIGHT_END, s.nightEndMinute);
-  if (nightValid && s.nightStartMinute == s.nightEndMinute) {
-    problem(has(KEY_NIGHT_END) ? KEY_NIGHT_END : KEY_NIGHT_START, "must differ from the other night time");
-  }
-
-  if (has(KEY_IDLE_OFF_HOURS) && !parseCount(value(KEY_IDLE_OFF_HOURS), IDLE_OFF_HOURS_MAX, s.idleOffHours)) {
-    problem(KEY_IDLE_OFF_HOURS, "must be a whole number of hours from 0 to 99");
-  }
-
-  if (has(KEY_ROTATION)) {
-    const std::string &v = value(KEY_ROTATION);
-    if (v == "auto") {
-      s.rotation = Rotation::Auto;
-    } else if (v == "0") {
-      s.rotation = Rotation::Upright;
-    } else if (v == "180") {
-      s.rotation = Rotation::UpsideDown;
-    } else {
-      problem(KEY_ROTATION, "must be auto, 0 or 180");
-    }
-  }
-
-  auto reminderLimit = [&](const char *key, uint16_t &target) {
-    if (has(key) && !parseCount(value(key), REMINDER_MINUTES_MAX, target)) {
-      problem(key, "must be a whole number of minutes from 0 to 300");
-    }
-  };
-  reminderLimit(KEY_HIGH_REMINDER_MINUTES, s.highReminderMinutes);
-  reminderLimit(KEY_LOW_REMINDER_MINUTES, s.lowReminderMinutes);
 
   bool unitKnown = true;
   if (has(KEY_UNIT)) {
@@ -582,34 +701,19 @@ SettingsResult Settings::parse(const std::string &text) {
     }
   }
 
-  // Thresholds can only be judged once the unit is known.
-  if (unitKnown) {
-    s.thresholds = defaultThresholds(s.unit);
-    const char *keys[] = {KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH};
-    int16_t *targets[] = {&s.thresholds.urgentLow, &s.thresholds.low, &s.thresholds.high,
-                          &s.thresholds.veryHigh};
-    const bool mmol = s.unit == GlucoseUnit::MmolL;
-    bool allValid = true;
-    for (size_t i = 0; i < 4; ++i) {
-      if (!has(keys[i])) {
-        continue;
-      }
-      const bool ok = mmol ? parseMmolTenths(value(keys[i]), *targets[i])
-                           : parseMgdl(value(keys[i]), *targets[i]);
-      if (!ok) {
-        allValid = false;
-        problem(keys[i], mmol ? "must be 2,2 to 22,2 with at most one decimal"
-                              : "must be a whole number from 40 to 400");
-      }
-    }
-    if (allValid) {
-      for (size_t i = 1; i < 4; ++i) {
-        if (*targets[i] <= *targets[i - 1]) {
-          result.problems.push_back({keys[i], std::string("must be above ") + keys[i - 1]});
-        }
-      }
+  s.thresholds = defaultThresholds(s.unit);
+  Adjustable adjustable = s.adjustable();
+  auto given = [&](const std::string &key) -> const std::string * {
+    const int index = keyIndex(key);
+    return index >= 0 && present[index] ? &values[index] : nullptr;
+  };
+  for (Group group : GROUPS) {
+    // Thresholds can only be judged once the unit is known.
+    if (group != Group::Thresholds || unitKnown) {
+      readGroup(group, s.unit, given, adjustable, result.problems);
     }
   }
+  s.adjust(adjustable);
 
   result.status = result.problems.empty() ? SettingsStatus::Ok : SettingsStatus::Invalid;
   return result;
