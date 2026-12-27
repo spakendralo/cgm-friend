@@ -22,8 +22,10 @@ constexpr uint32_t SAMPLE_RATE = 16000;
 constexpr float AMPLITUDE = 30000.0f;  // just below full scale
 constexpr float LOW_HZ = 600.0f;
 constexpr float HIGH_HZ = 2000.0f;
-constexpr uint32_t BEEP_MS = 400;
-constexpr uint32_t FADE_MS = 10;            // avoids clicks at both ends
+constexpr uint32_t TONE_MS = 400;
+constexpr uint32_t PAUSE_MS = TONE_MS * 66 / 100;  // 264 ms
+constexpr int TONES_PER_BEEP = 3;
+constexpr uint32_t FADE_MS = 10;            // avoids clicks at both ends of a tone
 constexpr uint32_t AMPLIFIER_WAKE_MS = 220;
 constexpr uint32_t DRAIN_MS = 120;          // longer than the I2S buffers, so the beep ends before the amplifier does
 
@@ -117,7 +119,13 @@ void soundTask(void *) {
     xTaskNotifyWait(0, UINT32_MAX, &requested, portMAX_DELAY);
     digitalWrite(PIN_AMPLIFIER, HIGH);
     play(0, AMPLIFIER_WAKE_MS);
-    play(requested == static_cast<uint32_t>(Sound::Beep::High) ? HIGH_HZ : LOW_HZ, BEEP_MS);
+    const float hz = requested == static_cast<uint32_t>(Sound::Beep::High) ? HIGH_HZ : LOW_HZ;
+    for (int tone = 0; tone < TONES_PER_BEEP; ++tone) {
+      if (tone > 0) {
+        play(0, PAUSE_MS);
+      }
+      play(hz, TONE_MS);
+    }
     play(0, DRAIN_MS);
     digitalWrite(PIN_AMPLIFIER, LOW);
   }

@@ -169,11 +169,11 @@ below describes the target state.
     - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd
     - **Verified by:** `AC-18`
 
-- **FR-17 - MUST:** When a reminder (`FR-16`) appears, the device beeps: a low tone for low, a high tone for high, at a
-  codec volume of 0 dB. Without an answer it beeps again every minute, until the reminder is snoozed, ignored or no
-  longer applies. It beeps by day and by night, also while the display is off.
+- **FR-17 - MUST:** When a reminder (`FR-16`) appears, the device beeps: three low tones for low, three high tones for
+  high, at a codec volume of 0 dB. Without an answer it beeps again every minute, until the reminder is
+  snoozed, ignored or no longer applies. It beeps by day and by night, also while the display is off.
     - **Source:** owner instructions, 2026-12-26 (beep, 0 dB, low and high tone, every minute without an answer);
-      ISSUE-11; ASSUMPTION: also at night, because a long low matters most while asleep
+      ISSUE-11; ISSUE-26 (three tones); ASSUMPTION: also at night, because a long low matters most while asleep
     - **Realized by:** SpecDD /src/sound/sound.sdd, SpecDD /src/display/display.sdd, SpecDD /src/src.sdd
     - **Verified by:** `AC-19`
 
@@ -435,16 +435,17 @@ over NTP (`DEC-7`).
 - **DEC-16 - Beep every minute until a reminder is answered**
     - **Context:** `FR-17`. A single beep is easily missed. `glucose-viewing#CON-1` says the device is not an alarm.
     - **Decision:** The sound accompanies a reminder of a long high or low, never a single value, and repeats every
-      minute without an answer. The tones are 600 Hz and 2000 Hz for 400 ms, played with the Arduino core's I2S
-      driver from their own task.
-    - **Alternatives:** One beep per reminder; treating no answer as a snooze; an audio library, which plain tones do
-      not need.
+      minute without an answer. Each beep is three tones of 400 ms, at 600 Hz or 2000 Hz, with silent pauses of 264 ms
+      (66% of the tone length), 1728 ms in total. They are played with the Arduino core's I2S driver from their own
+      task.
+    - **Alternatives:** One beep per reminder; a single tone per beep, used until 2026-12-27, which was easy to miss;
+      treating no answer as a snooze; an audio library, which plain tones do not need.
     - **Consequences:** The device behaves like an alarm for long highs and lows, but `CON-1` still holds: it depends
       on Wi-Fi and an unofficial interface, so the Dexcom app's alarms stay necessary. A long high at night beeps
       until answered. There is no separate mute: a limit of 0, or the reminder switch in the menu (`FR-18`), turns off
       both the text and the beep.
     - **Source:** owner decisions, 2026-12-26 and 2026-12-27 (a switch instead of a mute); ISSUE-11; frequencies and length proposed by Claude and checked by
-      the owner on the board, 2026-12-26
+      the owner on the board, 2026-12-26; three tones with pauses: ISSUE-26
 
 - **DEC-17 - Answer reminders with two buttons in the graph half**
     - **Context:** `FR-16` needs two different answers, and a tap already steps the brightness (`FR-7`).
@@ -569,9 +570,9 @@ over NTP (`DEC-7`).
 - **AC-18:** With `high_reminder_minutes=10` and `high` set below the current value, `High for 10 min` or longer and two
   buttons appear within about 15 minutes unless the trend points down. `Snooze` brings the graph back without changing
   the brightness, and the reminder returns about 30 minutes later. After `Ignore` it does not return.
-- **AC-19:** While the reminder of `AC-18` is shown, a high beep sounds every minute, also with the display off, and
-  stops when a button is pressed. With `low_reminder_minutes=10` and `low` set above the current value, clearly lower
-  beeps sound.
+- **AC-19:** While the reminder of `AC-18` is shown, a beep of three high tones sounds every minute, also with the
+  display off, and stops when a button is pressed. With `low_reminder_minutes=10` and `low` set above the current
+  value, beeps of three clearly lower tones sound.
 - **AC-20:** Two fingers on the glucose screen open the menu. Setting `High` below the current value and saving it
   changes the value's colour and the graph's line as soon as the menu is closed. Cancelling, or leaving the menu
   untouched for 60 s, changes nothing. Ordinary taps and swipes never open the menu.
