@@ -128,7 +128,7 @@ Must:
   The other settings in the menu are shown as `On` or `Off`, minutes such as `120 min`, hours such as `6 h`, local times
     such as `22:00`, `High`, `Medium` or `Low`, and `Auto`, `0` or `180`. A limit or idle timeout of `0` is shown as
     `Off`. On a page of choices, the active one is highlighted.
-  The unit is shown as `mg/dL` or `mmol/L`, the region as `US`, `Outside US` or `Japan`, and the time zone as `Auto`, the
+  The unit is shown as `mg/dL` or `mmol/L`, and the time zone as `Auto`, the
     name of a common zone or `Custom`.
   A text being typed that is too wide for the line is shown with its end. A password is only drawn as @ConfigMenu masks
     it. Network names in the menu that are too wide end with `...`.

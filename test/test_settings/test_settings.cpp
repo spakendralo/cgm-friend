@@ -448,7 +448,7 @@ const Settings::Adjustable FILE_VALUES = Settings().adjustable();  // the defaul
 // Every setting differs from the file's.
 Settings::Adjustable savedValues() {
   return {{55, 72, 200, 260}, false, 95, 0, Settings::ReminderVolume::Quiet, Settings::Brightness::High,
-          Settings::Rotation::UpsideDown, 0, 1439, 99, GlucoseUnit::MgDl, Settings::Region::JP, "JST-9"};
+          Settings::Rotation::UpsideDown, 0, 1439, 99, GlucoseUnit::MgDl, "JST-9"};
 }
 
 std::vector<uint8_t> encode(Group group, const Settings::Adjustable &values) {
@@ -540,7 +540,7 @@ void test_a_changed_unit_drops_only_thresholds() {
   Settings::Adjustable equalNumbers = FILE_VALUES;
   equalNumbers.unit = GlucoseUnit::MmolL;
   assertRejected(Group::Thresholds, record, equalNumbers);
-  for (Group group : {Group::Reminders, Group::Display, Group::NightIdle, Group::RegionTime}) {
+  for (Group group : {Group::Reminders, Group::Display, Group::NightIdle, Group::Time}) {
     Settings::Adjustable values = mmol.adjustable();
     TEST_ASSERT_TRUE(
         Settings::decodeStored(group, encode(group, savedValues()), values, values));
@@ -737,20 +737,38 @@ void test_a_unit_read_with_thresholds_converts_them() {
   TEST_ASSERT_TRUE(Settings::sameGroup(Group::Thresholds, FILE_VALUES, values));
 }
 
-void test_an_edited_region_or_time_zone_wins_and_auto_is_kept() {
-  const auto record = encode(Group::RegionTime, savedValues());
+// Scenario: time zone stored together with a region
+void test_a_time_zone_stored_with_a_region_is_kept_without_it() {
+  // Region jp with `JST-9`, stored when the file gave ous and `UTC0`.
+  const std::vector<uint8_t> old = {1, 0, 2, 0, 5, 0, 'J', 0, 'S', 0, 'T', 0, '-', 0, '9', 0,
+                                    1, 0, 4, 0, 'U', 0, 'T', 0, 'C', 0, '0', 0};
+  const SettingsResult file = Settings::parse(REQUIRED + "dexcom_region=us\ntimezone=UTC0\n");
+  Settings settings = file.settings;
+  Settings::Adjustable values = settings.adjustable();
+  TEST_ASSERT_TRUE(Settings::decodeStored(Group::Time, old, values, values));
+  settings.adjust(values);
+  TEST_ASSERT_EQUAL_STRING("JST-9", settings.timeZoneText.c_str());
+  TEST_ASSERT_TRUE(settings.dexcomRegion == Settings::Region::US);
+  assertRejected(Group::Time, old);  // the file has another time zone now
+  for (size_t size = 0; size < old.size(); ++size) {
+    assertRejected(Group::Time, std::vector<uint8_t>(old.begin(), old.begin() + size), file.settings.adjustable());
+  }
+}
+
+void test_an_edited_time_zone_wins_and_auto_is_kept() {
+  const auto record = encode(Group::Time, savedValues());
   Settings::Adjustable file = FILE_VALUES;
   file.timeZoneText = "HST10";
-  assertRejected(Group::RegionTime, record, file);
+  assertRejected(Group::Time, record, file);
   Settings::Adjustable toAuto = file;
   toAuto.timeZoneText.clear();
   Settings::Adjustable values = file;
-  TEST_ASSERT_TRUE(Settings::decodeStored(Group::RegionTime, Settings::encodeStored(Group::RegionTime, toAuto, file),
+  TEST_ASSERT_TRUE(Settings::decodeStored(Group::Time, Settings::encodeStored(Group::Time, toAuto, file),
                                           values, values));
   TEST_ASSERT_TRUE(values.timeZoneText.empty());
   Settings::Adjustable invalid = file;
   invalid.timeZoneText = "CET-1CEST";
-  assertRejected(Group::RegionTime, Settings::encodeStored(Group::RegionTime, invalid, file), file);
+  assertRejected(Group::Time, Settings::encodeStored(Group::Time, invalid, file), file);
 }
 
 void test_known_networks_tell_where_they_come_from() {
@@ -815,7 +833,8 @@ int main() {
   RUN_TEST(test_every_conversion_of_valid_thresholds_is_valid);
   RUN_TEST(test_a_unit_changed_on_the_device_survives_a_restart);
   RUN_TEST(test_a_unit_read_with_thresholds_converts_them);
-  RUN_TEST(test_an_edited_region_or_time_zone_wins_and_auto_is_kept);
+  RUN_TEST(test_a_time_zone_stored_with_a_region_is_kept_without_it);
+  RUN_TEST(test_an_edited_time_zone_wins_and_auto_is_kept);
   RUN_TEST(test_known_networks_tell_where_they_come_from);
   return UNITY_END();
 }

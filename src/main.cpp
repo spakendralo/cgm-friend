@@ -275,7 +275,7 @@ const char *groupName(Settings::Group group) {
     case Settings::Group::Thresholds: return "thresholds";
     case Settings::Group::Reminders: return "reminders";
     case Settings::Group::Display: return "display settings";
-    case Settings::Group::RegionTime: return "region and time zone";
+    case Settings::Group::Time: return "time zone";
     case Settings::Group::NightIdle: break;
   }
   return "night hours and idle timeout";
@@ -326,12 +326,6 @@ void useSettings(const Settings::Adjustable &values) {
   }
   if (values.reminderVolume != activeValues.reminderVolume) {
     sound.setVolume(soundVolume(values.reminderVolume));
-  }
-  if (values.dexcomRegion != activeValues.dexcomRegion) {
-    dexcomSettings.dexcomRegion = values.dexcomRegion;  // when the client has not started yet
-    if (dexcomStarted) {
-      dexcomClient.setRegion(values.dexcomRegion);
-    }
   }
   activeValues = values;
   screen.setAdjustable(values);

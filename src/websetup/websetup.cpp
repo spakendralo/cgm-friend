@@ -65,7 +65,7 @@ const char *formName(Settings::Group group) {
     case Settings::Group::Thresholds: return "thresholds";
     case Settings::Group::Reminders: return "reminders";
     case Settings::Group::Display: return "display";
-    case Settings::Group::RegionTime: return "region";
+    case Settings::Group::Time: return "time";
     case Settings::Group::NightIdle: break;
   }
   return "night";
@@ -100,8 +100,6 @@ const std::vector<FieldStyle> &fieldStyles() {
       {"high", Item::High, "text", 0, "", {}},
       {"very_high", Item::VeryHigh, "text", 0, "", {}},
       {"unit", Item::Unit, nullptr, 0, "a change converts the values above", {{"mgdl", "mg/dL"}, {"mmol", "mmol/L"}}},
-      {"dexcom_region", Item::DexcomRegion, nullptr, 0, "region",
-       {{"us", "US"}, {"ous", "Outside US"}, {"jp", "Japan"}}},
       {"timezone", Item::TimeZone, nullptr, 0, "", timeZoneChoices()},
       {"reminders", Item::RemindersOn, nullptr, 0, "", {{"on", "On"}, {"off", "Off"}}},
       {"high_reminder_minutes", Item::HighReminder, "number", Settings::REMINDER_MINUTES_MAX, "minutes, 0 = off", {}},

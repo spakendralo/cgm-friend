@@ -366,13 +366,6 @@ MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit) {
       }
       return {"180", ""};
     case Item::Unit: return {static_cast<GlucoseUnit>(value) == GlucoseUnit::MmolL ? "mmol/L" : "mg/dL", ""};
-    case Item::DexcomRegion:
-      switch (static_cast<Settings::Region>(value)) {
-        case Settings::Region::US: return {"US", ""};
-        case Settings::Region::OUS: return {"Outside US", ""};
-        case Settings::Region::JP: break;
-      }
-      return {"Japan", ""};
     case Item::TimeZone:
       if (value == ConfigMenu::OTHER_TIME_ZONE) {
         return {"Custom", ""};

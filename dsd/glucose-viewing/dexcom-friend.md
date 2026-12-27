@@ -40,7 +40,7 @@ below describes the target state.
 ## Functional Requirements
 
 - **FR-1 - MUST:** The device logs in to Dexcom Share with the publisher account in a configurable region: US, outside
-  US or Japan.
+  US or Japan. The region is set in the settings file only (`DEC-20`).
     - **Source:** user instruction, 2026-12-18 (Dexcom Share); owner confirmation, 2026-12-25 (publisher account; login and region handling follow pydexcom)
     - **Realized by:** SpecDD /src/dexcom/dexcom.sdd
     - **Verified by:** `AC-1`
@@ -183,13 +183,13 @@ below describes the target state.
 - **FR-18 - MUST:** Touching the glucose screen with two fingers opens a configuration menu in which the owner can
   change the settings, in five groups: the unit and the thresholds of `FR-5`; the reminder limits of `FR-16`, a switch
   for all reminders and the volume of the beeps (`FR-17`); the starting brightness (`FR-7`) and the rotation (`FR-14`); the night hours and the idle timeout
-  (`FR-13`); the Dexcom region (`FR-1`) and the time zone (`FR-12`). It also adds and forgets Wi-Fi networks (`FR-20`).
+  (`FR-13`); the time zone (`FR-12`). It also adds and forgets Wi-Fi networks (`FR-20`).
   Changing the unit converts the thresholds (`DEC-24`). Tapping a setting opens an editor with minus and plus buttons, or a page with its choices, that allow only
   valid values. A change applies only when it is saved, and then at once, without a restart. The menu closes by its
   close button or after 60 s without a touch, which drops an unsaved change. While the display is off, two fingers only
   turn it on, like a tap. The same settings can be changed on the phone page (`FR-23`).
     - **Source:** ISSUE-20; ISSUE-22; owner decisions, 2026-12-26 (list with an editor per threshold) and 2026-12-27
-      (groups, a reminder switch that keeps the limits); ISSUE-29 (unit, region, time zone and networks); ASSUMPTION: the 60 s
+      (groups, a reminder switch that keeps the limits); ISSUE-29 (unit, time zone and networks); ASSUMPTION: the 60 s
       timeout and the step sizes, proposed by Claude
     - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/display/display.sdd,
       SpecDD /src/orientation/orientation.sdd, SpecDD /src/src.sdd
@@ -240,8 +240,8 @@ below describes the target state.
 
 - **FR-24 - MUST:** Every setting, existing or added later, can be changed in all three places: the settings file on the
   microSD card (`DEC-6`), the menu on the device (`FR-18`) and the phone page (`FR-23`). The only exceptions are the
-  Dexcom username and password, which are only in the settings file (`DEC-20`).
-    - **Source:** ISSUE-29; owner decision, 2026-12-27 (the credentials stay on the card)
+  Dexcom username, password and region, which are only in the settings file (`DEC-20`).
+    - **Source:** ISSUE-29; owner decisions, 2026-12-27 (the credentials and the region stay on the card)
     - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd,
       SpecDD /src/websetup/websetup.sdd
     - **Verified by:** `AC-28`, `AC-29`
@@ -504,17 +504,17 @@ over NTP (`DEC-7`).
     - **Source:** ISSUE-20; ISSUE-22; owner decision, 2026-12-26 (a newer edit of the file wins); ASSUMPTION: one record
       per group, proposed by Claude
 
-- **DEC-20 - Keep only the Dexcom credentials out of the menu and the phone page**
+- **DEC-20 - Keep only the Dexcom credentials and region out of the menu and the phone page**
     - **Context:** `FR-24` puts every setting in the settings file, the menu and the phone page. Changing the Dexcom
       username and password on the device would mean storing them in the chip.
-    - **Decision:** The Dexcom username and password stay in the settings file only. All other settings can be changed in
+    - **Decision:** The Dexcom username, password and region stay in the settings file only. All other settings can be changed in
       all three places.
     - **Alternatives:** Storing them unencrypted in the chip, like added Wi-Fi networks (`DEC-22`); storing them encrypted,
-      which can need permanent changes to the chip. Until ISSUE-29, the unit, the region and the time zone were also only
-      in the file.
+      which can need permanent changes to the chip. Until ISSUE-29, the unit and the time zone were also only
+      in the file. For a short time after it, the region could be changed in all three places.
     - **Consequences:** Changing them needs a computer and a restart. The device keeps needing the card with a valid
       settings file, because it cannot log in without them.
-    - **Source:** ISSUE-29; owner decision, 2026-12-27
+    - **Source:** ISSUE-29; owner decisions, 2026-12-27
 
 - **DEC-21 - Set up Wi-Fi and change settings on a phone page over a temporary access point**
     - **Context:** `FR-20`, `FR-23`. A password has to be typed somewhere, and the setup channel carries it.
@@ -645,10 +645,10 @@ over NTP (`DEC-7`).
   page names the changed groups and the added networks. After it, the values of the settings file are in effect and only
   its networks are known.
 
-- **AC-28:** The unit, the Dexcom region, the time zone and the reminder switch can each be changed in the settings file,
+- **AC-28:** The unit, the time zone and the reminder switch can each be changed in the settings file,
   in the menu and on the phone page. A change on the device applies at once and is still in effect after a power cycle.
   After a change of the unit in the menu, the value, the graph and the thresholds are in the new unit. The Dexcom
-  username and password are neither in the menu nor on the page.
+  username, password and region are neither in the menu nor on the page.
 - **AC-29:** In the menu, a visible network can be chosen, its password typed, and the device connects and saves it. With a
   wrong password the reason is shown and nothing is saved. The network can be forgotten in the menu.
 - **AC-30:** `reminder_volume` in the settings file, `Volume` in the menu and `Volume` on the phone page each change how

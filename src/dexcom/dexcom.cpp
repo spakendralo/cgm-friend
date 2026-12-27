@@ -454,7 +454,6 @@ void DexcomShareClient::begin(const Settings &settings) {
   username_ = settings.dexcomUsername;
   password_ = settings.dexcomPassword;
   region_ = dexcom::regionFrom(settings.dexcomRegion);
-  wantedRegion_ = region_;
   lock_ = xSemaphoreCreateMutex();
   beat();
   started_ = true;
@@ -493,19 +492,8 @@ void DexcomShareClient::run() {
       }
     }
     beat();
-    const DexcomRegion wanted = wantedRegion_;
-    if (wanted != region_) {
-      region_ = wanted;
-      accountId_.clear();
-      sessionId_.clear();
-      stopped_ = false;
-      failures = 0;
-      waitMs = 0;
-      Serial.printf("Dexcom: region changed to %s\n", dexcom::regionName(region_));
-      publish(DexcomError(), true);  // the earlier error no longer applies
-    }
     if (stopped_) {
-      // A rejected login: nothing more is sent until restart or another region. The heartbeat goes on.
+      // A rejected login: nothing more is sent until restart. The heartbeat goes on.
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }

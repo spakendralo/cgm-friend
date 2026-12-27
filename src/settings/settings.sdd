@@ -17,9 +17,9 @@ Must:
     screen rotation, the reminder limits and the reminder volume.
   Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
   The owner changes settings by editing that file on a computer. All settings but the
-    Dexcom username and password can also be changed on the device, in these groups: the unit with the four thresholds;
+    Dexcom username, password and region can also be changed on the device, in these groups: the unit with the four thresholds;
     the reminder limits with a switch for all reminders and the reminder volume; brightness and rotation; night hours and the idle timeout; the
-    Dexcom region and the time zone. Wi-Fi networks are added on the device apart from the groups.
+    time zone. Wi-Fi networks are added on the device apart from the groups.
   The settings of each of these groups can be written as text and read back, for the setup page, in the form and by the
     rules of the settings file. A missing or invalid one is reported by its key name and leaves the whole group unchanged.
   Thresholds written for the setup page are in the unit in effect, also when the `unit` read with them differs. They are
@@ -72,6 +72,8 @@ Must:
     thresholds in the unit of the file, and version `2` for thresholds in the other unit.
   Reminders are stored as version `2`. Those stored by earlier firmware as version `1`, without a volume, stay in effect
     with the volume of the file.
+  The time zone is stored as version `2`. One stored by earlier firmware as version `1`, together with a Dexcom region,
+    stays in effect. The region stored with it is ignored.
   At startup, a stored group replaces that of a valid settings file only when it is complete, valid by the rules above,
     of a known format version, and stored under the same file values as the file gives now, for thresholds also under the
     same unit of the file. Otherwise the file wins for that group and its record is cleared; the other groups are not affected. File
@@ -91,7 +93,7 @@ Must not:
   Write to, change or delete the settings file.
   Treat `#` inside a value as a comment, because passwords may contain it.
   Show the value of a password key, on the screen or in serial output, including in error messages.
-  Store the Dexcom username or password in NVS.
+  Store the Dexcom username, password or region in NVS.
 
 Depends on:
   @GlucoseUnit
@@ -129,7 +131,7 @@ Tasks:
   [x] #10 Store Wi-Fi networks added on the device, and make the Wi-Fi keys optional.
   [x] #11 Write and read the groups as text for the setup page.
   [x] #12 Read the optional `reminders` key.
-  [x] #13 Store the unit with the thresholds, and the region with the time zone.
+  [x] #13 Store the unit with the thresholds, and the time zone as a group of its own.
   [x] #14 Read the optional `reminder_volume` key and store it with the reminders.
 
 Done when:
@@ -176,6 +178,11 @@ Scenario: reminders stored before there was a volume
   Given earlier firmware stored reminders switched off
   When the device starts with a file that has `reminder_volume=quiet` and the same reminder limits and switch
   Then reminders are still switched off and the volume is quiet
+
+Scenario: time zone stored together with a region
+  Given earlier firmware stored the region `jp` and the time zone `JST-9`
+  When the device starts with a file that has `dexcom_region=us` and the same `timezone` as when they were stored
+  Then the region is `us` and the time zone is `JST-9`
 
 Scenario: unit changed in the file
   Given thresholds were stored in mg/dL
