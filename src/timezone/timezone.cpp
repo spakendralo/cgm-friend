@@ -180,6 +180,33 @@ bool TimeZone::parse(const std::string &text, TimeZone &zone) {
   return true;
 }
 
+const std::vector<TimeZone::Common> &TimeZone::common() {
+  static const std::vector<Common> ZONES = {
+      {"London", "GMT0BST,M3.5.0/1,M10.5.0"},
+      {"Berlin", "CET-1CEST,M3.5.0,M10.5.0/3"},
+      {"Athens", "EET-2EEST,M3.5.0/3,M10.5.0/4"},
+      {"Moscow", "MSK-3"},
+      {"Dubai", "<+04>-4"},
+      {"Karachi", "PKT-5"},
+      {"Delhi", "IST-5:30"},
+      {"Bangkok", "<+07>-7"},
+      {"Singapore", "<+08>-8"},
+      {"Tokyo", "JST-9"},
+      {"Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3"},
+      {"Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3"},
+      {"Sao Paulo", "<-03>3"},
+      {"Halifax", "AST4ADT,M3.2.0,M11.1.0"},
+      {"New York", "EST5EDT,M3.2.0,M11.1.0"},
+      {"Chicago", "CST6CDT,M3.2.0,M11.1.0"},
+      {"Denver", "MST7MDT,M3.2.0,M11.1.0"},
+      {"Phoenix", "MST7"},
+      {"Los Angeles", "PST8PDT,M3.2.0,M11.1.0"},
+      {"Anchorage", "AKST9AKDT,M3.2.0,M11.1.0"},
+      {"Honolulu", "HST10"},
+  };
+  return ZONES;
+}
+
 int16_t TimeZone::offsetMinutesAt(int64_t epochSec) const {
   if (!hasDst) {
     return static_cast<int16_t>(standardOffsetSec / 60);

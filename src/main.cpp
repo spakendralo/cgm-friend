@@ -41,12 +41,15 @@ WebSetup webSetup(wifi);
 DexcomShareClient dexcomClient;
 bool settingsOk = false;
 Settings dexcomSettings;  // kept until the clock is set and the client starts
-GlucoseUnit unit = GlucoseUnit::MgDl;
 Settings::Adjustable fileValues{};  // as the settings file gives them, before stored ones apply
 Settings::Adjustable activeValues{};  // in effect
 std::vector<Settings::WifiNetwork> fileNetworks;   // from the settings file
 std::vector<Settings::WifiNetwork> addedNetworks;  // on the device
 bool dexcomStarted = false;
+// What the menu uses the Wi-Fi radio for.
+enum class RadioJob { None, Search, Test };
+RadioJob radioJob = RadioJob::None;
+Settings::WifiNetwork testedNetwork;  // to be saved when its test passes
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
   Wire.beginTransmission(EXPANDER_ADDR);
@@ -88,7 +91,7 @@ void showInstructions(const char *reason) {
                         {"dexcom_username, dexcom_password", StatusTone::Accent},
                         {"Optional: wifi_ssid, wifi_password (or add Wi-Fi with a phone later), dexcom_region "
                          "(us/ous/jp), unit (mgdl/mmol), urgent_low, low, high, very_high, brightness "
-                         "(high/medium/low)",
+                         "(high/medium/low), reminders (on/off)",
                          StatusTone::Muted},
                         {"Then insert the card and restart."},
                         {NOTICE, StatusTone::Notice},
@@ -263,6 +266,7 @@ const char *groupName(Settings::Group group) {
     case Settings::Group::Thresholds: return "thresholds";
     case Settings::Group::Reminders: return "reminders";
     case Settings::Group::Display: return "display settings";
+    case Settings::Group::RegionTime: return "region and time zone";
     case Settings::Group::NightIdle: break;
   }
   return "night hours and idle timeout";
@@ -283,22 +287,16 @@ void applyStoredSettings(Settings &settings) {
   }
 }
 
-// The networks in use by name, for the setup page.
-std::vector<websetup::Known> knownNetworks() {
-  std::vector<websetup::Known> known;
-  for (const Settings::WifiNetwork &n : Settings::joinedNetworks(fileNetworks, addedNetworks)) {
-    // A name that is in both counts as added: forgetting it brings back the file's password.
-    const bool added = Settings::withoutNetwork(addedNetworks, n.ssid).size() != addedNetworks.size();
-    known.push_back({n.ssid, !added});
-  }
-  return known;
+// The networks in use by name, for the menu and the setup page.
+std::vector<Settings::KnownNetwork> knownNetworks() {
+  return Settings::knownNetworks(fileNetworks, addedNetworks);
 }
 
 // Uses these added networks, which are already stored, with those of the settings file.
 void useAddedNetworks(const std::vector<Settings::WifiNetwork> &added) {
   addedNetworks = added;
   wifi.setNetworks(Settings::joinedNetworks(fileNetworks, addedNetworks));
-  screen.setHasAddedNetworks(!addedNetworks.empty());
+  screen.setKnownNetworks(knownNetworks());
 }
 
 // Stores the added networks and, when that worked, uses them.
@@ -317,13 +315,19 @@ void useSettings(const Settings::Adjustable &values) {
     orientation.setRotation(values.rotation);
     screen.setRotation(orientation.upsideDown());
   }
+  if (values.dexcomRegion != activeValues.dexcomRegion) {
+    dexcomSettings.dexcomRegion = values.dexcomRegion;  // when the client has not started yet
+    if (dexcomStarted) {
+      dexcomClient.setRegion(values.dexcomRegion);
+    }
+  }
   activeValues = values;
   screen.setAdjustable(values);
 }
 
 // Stores a changed group and, when that worked, applies it.
 bool changeSettings(Settings::Group group, const Settings::Adjustable &values) {
-  const bool ok = Settings::store(group, unit, values, fileValues);
+  const bool ok = Settings::store(group, values, fileValues);
   Serial.printf("Settings: storing %s %s\n", groupName(group), ok ? "done" : "failed");
   if (ok) {
     useSettings(values);
@@ -367,7 +371,7 @@ WebSetupView webSetupView() {
 }
 
 void startWebSetup(bool openPage) {
-  webSetup.start(knownNetworks(), {unit, activeValues, fileValues});
+  webSetup.start(knownNetworks(), {activeValues, fileValues});
   screen.showWebSetup(webSetupView(), openPage);
 }
 
@@ -400,7 +404,45 @@ void handleWebSetup() {
   }
 }
 
-// Does what the owner asked for in the menu: stores or clears settings and applies them, or starts or stops web setup.
+void startRadioJob(RadioJob job) {
+  radioJob = job;
+  wifi.setSetupOpen(true);  // no attempts of its own meanwhile
+}
+
+// Gives the radio back. A network that was tested but not saved is left.
+void endRadioJob() {
+  radioJob = RadioJob::None;
+  testedNetwork = Settings::WifiNetwork();
+  wifi.setSetupOpen(false);
+}
+
+// Passes the result of a search or a test to the menu, and saves a network that passed.
+void handleRadioJob() {
+  if (radioJob == RadioJob::None) {
+    return;
+  }
+  if (!screen.menuUsesRadio()) {
+    endRadioJob();  // the menu left the page
+  } else if (radioJob == RadioJob::Search && !wifi.isSurveying()) {
+    std::vector<ConfigMenu::FoundNetwork> found;
+    for (const WifiConnection::Visible &v : wifi.survey()) {
+      found.push_back({v.ssid, v.open});
+    }
+    endRadioJob();
+    screen.setFoundNetworks(found);
+  } else if (radioJob == RadioJob::Test && wifi.test() == WifiConnection::Test::Passed) {
+    const bool ok = changeAddedNetworks(Settings::withNetwork(addedNetworks, testedNetwork));
+    endRadioJob();
+    screen.networkTested(ok, ok ? "" : "It works, but could not be saved.");
+  } else if (radioJob == RadioJob::Test && wifi.test() == WifiConnection::Test::Failed) {
+    const std::string reason = wifi.testReason();
+    endRadioJob();
+    screen.networkTested(false, reason);
+  }
+}
+
+// Does what the owner asked for in the menu: stores or clears settings and applies them, starts or stops web setup, or
+// looks for, tests, saves or forgets Wi-Fi networks.
 void handleMenuRequest() {
   const ConfigMenu::Request request = screen.takeMenuRequest();
   bool ok = true;
@@ -410,6 +452,24 @@ void handleMenuRequest() {
     case ConfigMenu::Request::Kind::StopSetup: webSetup.close(); break;
     case ConfigMenu::Request::Kind::Store: ok = changeSettings(request.group, request.values); break;
     case ConfigMenu::Request::Kind::Clear: ok = resetSettings(); break;
+    case ConfigMenu::Request::Kind::FindNetworks:
+      startRadioJob(RadioJob::Search);
+      wifi.startSurvey();
+      break;
+    case ConfigMenu::Request::Kind::TestNetwork:
+      startRadioJob(RadioJob::Test);
+      testedNetwork = request.network;
+      wifi.startTest(request.network);
+      break;
+    case ConfigMenu::Request::Kind::SaveNetwork:
+    case ConfigMenu::Request::Kind::ForgetNetwork:
+      ok = changeAddedNetworks(request.kind == ConfigMenu::Request::Kind::SaveNetwork
+                                   ? Settings::withNetwork(addedNetworks, request.network)
+                                   : Settings::withoutNetwork(addedNetworks, request.network.ssid));
+      if (ok) {
+        screen.menuRequestDone();
+      }
+      break;
   }
   if (!ok) {
     screen.menuRequestFailed();
@@ -458,7 +518,6 @@ void setup() {
   Settings startSettings;
   if (settingsOk) {
     startSettings = result.settings;
-    unit = startSettings.unit;
     fileValues = startSettings.adjustable();
     applyStoredSettings(startSettings);
   }
@@ -472,12 +531,12 @@ void setup() {
     screen.showReading(screenState());
     fileNetworks = result.settings.wifiNetworks;
     addedNetworks = Settings::loadAddedNetworks();
-    screen.setHasAddedNetworks(!addedNetworks.empty());
+    screen.setKnownNetworks(knownNetworks());
     wifi.begin(Settings::joinedNetworks(fileNetworks, addedNetworks));
     if (fileNetworks.empty() && addedNetworks.empty()) {
       startWebSetup(true);
     }
-    dexcomSettings = result.settings;
+    dexcomSettings = startSettings;
   }
 
   // From here on, the core resets the watchdog after every loop() pass; a stuck loop restarts the device.
@@ -495,6 +554,7 @@ void loop() {
   if (settingsOk) {
     handleMenuRequest();
     wifi.poll();
+    handleRadioJob();
     handleWebSetup();
     // Certificate checks need the date, so the client starts after the first NTP sync of this startup.
     if (!dexcomStarted && wifi.isTimeSet()) {

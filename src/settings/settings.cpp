@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 
@@ -31,8 +33,7 @@ constexpr const char *KEY_ROTATION = "rotation";
 constexpr const char *KEY_HIGH_REMINDER_MINUTES = "high_reminder_minutes";
 constexpr const char *KEY_LOW_REMINDER_MINUTES = "low_reminder_minutes";
 
-// Not a key of the file, which reports it as unknown: the switch exists only on the device.
-constexpr const char *FIELD_REMINDERS = "reminders";
+constexpr const char *KEY_REMINDERS = "reminders";
 
 constexpr const char *KNOWN_KEYS[] = {
     KEY_WIFI_SSID, KEY_WIFI_PASSWORD,
@@ -41,7 +42,7 @@ constexpr const char *KNOWN_KEYS[] = {
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
     KEY_BRIGHTNESS, KEY_TIMEZONE, KEY_NIGHT_START, KEY_NIGHT_END, KEY_IDLE_OFF_HOURS,
-    KEY_ROTATION, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES,
+    KEY_ROTATION, KEY_REMINDERS, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -51,16 +52,16 @@ constexpr int MGDL_MAX = 400;
 constexpr int MMOL_TENTHS_MIN = 22;
 constexpr int MMOL_TENTHS_MAX = 222;
 
-// A record of a stored group: version, unit, then the stored and the file's values as little-endian 16-bit numbers.
+// A record of a stored group: version, unit of the stored thresholds, then the stored and the file's values as
+// little-endian 16-bit numbers. In version 2, only for thresholds, the file has the other unit.
 constexpr uint8_t STORED_VERSION = 1;
+constexpr uint8_t STORED_VERSION_OTHER_UNIT = 2;
 constexpr size_t STORED_HEADER_BYTES = 2;
 
 // The record of added networks: version, count, then for each the name and the password, each after its length.
 constexpr uint8_t NETWORKS_VERSION = 1;
 
-constexpr size_t SSID_MAX = 32;
 constexpr size_t WIFI_PASSWORD_MIN = 8;
-constexpr size_t WIFI_PASSWORD_MAX = 64;
 
 constexpr int MINUTES_PER_DAY = 24 * 60;
 
@@ -208,17 +209,31 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
     case Settings::Group::Display: return {number(a.brightness), number(a.rotation)};
     case Settings::Group::NightIdle:
       return {number(a.nightStartMinute), number(a.nightEndMinute), number(a.idleOffHours)};
+    case Settings::Group::RegionTime: {
+      std::vector<int16_t> values = {number(a.dexcomRegion), number(a.timeZoneText.size())};
+      for (char c : a.timeZoneText) {
+        values.push_back(static_cast<uint8_t>(c));
+      }
+      return values;
+    }
   }
   return {};
 }
 
-// The reverse of groupValues(), for as many values as it gives. False when they are not valid settings.
-bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, GlucoseUnit unit, Settings::Adjustable &a) {
+// The reverse of groupValues(), from the start of `v`, which may go on after them. Thresholds are in the unit of `a`.
+// False when they are not valid settings.
+bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settings::Adjustable &a) {
+  const size_t least = group == Settings::Group::Thresholds                                         ? 4
+                       : group == Settings::Group::Reminders || group == Settings::Group::NightIdle ? 3
+                                                                                                    : 2;
+  if (v.size() < least) {
+    return false;
+  }
   auto within = [&v](size_t i, int max) { return v[i] >= 0 && v[i] <= max; };
   switch (group) {
     case Settings::Group::Thresholds:
       a.thresholds = {v[0], v[1], v[2], v[3]};
-      return Settings::validThresholds(a.thresholds, unit);
+      return Settings::validThresholds(a.thresholds, a.unit);
     case Settings::Group::Reminders:
       if (!within(0, 1) || !within(1, Settings::REMINDER_MINUTES_MAX) || !within(2, Settings::REMINDER_MINUTES_MAX)) {
         return false;
@@ -244,6 +259,17 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Glucos
       a.nightEndMinute = static_cast<uint16_t>(v[1]);
       a.idleOffHours = static_cast<uint8_t>(v[2]);
       return true;
+    case Settings::Group::RegionTime:
+      if (!within(0, static_cast<int>(Settings::Region::JP)) || !within(1, Settings::TIME_ZONE_MAX) ||
+          v.size() - 2 < static_cast<size_t>(v[1])) {
+        return false;
+      }
+      a.dexcomRegion = static_cast<Settings::Region>(v[0]);
+      a.timeZoneText.clear();
+      for (int i = 0; i < v[1]; ++i) {
+        a.timeZoneText += static_cast<char>(v[2 + i]);
+      }
+      return a.timeZoneText.empty() || Settings::timeZoneProblem(a.timeZoneText) == nullptr;
   }
   return false;
 }
@@ -251,6 +277,17 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Glucos
 // The text of an enum setting, in the order of the enum's numbers.
 constexpr const char *BRIGHTNESS_TEXT[] = {"high", "medium", "low"};
 constexpr const char *ROTATION_TEXT[] = {"auto", "0", "180"};
+constexpr const char *REGION_TEXT[] = {"us", "ous", "jp"};
+constexpr const char *TIME_ZONE_AUTO = "auto";
+
+bool parseUnit(const std::string &s, GlucoseUnit &unit) {
+  if (s != "mgdl" && s != "mmol") {
+    return false;
+  }
+  unit = s == "mmol" ? GlucoseUnit::MmolL : GlucoseUnit::MgDl;
+  return true;
+}
+constexpr const char *UNIT_PROBLEM = "must be mgdl or mmol";
 
 template <typename T>
 bool parseChoice(const std::string &s, const char *const (&texts)[3], T &out) {
@@ -264,8 +301,8 @@ bool parseChoice(const std::string &s, const char *const (&texts)[3], T &out) {
 }
 
 // Reads the given settings of a group into `a` and reports what is wrong with them. `value` gives the text for a key, or
-// null when it is not given; that setting then stays as it is.
-void readGroup(Settings::Group group, GlucoseUnit unit,
+// null when it is not given; that setting then stays as it is. The unit is not read here, but by the callers.
+void readGroup(Settings::Group group,
                const std::function<const std::string *(const char *key)> &value, Settings::Adjustable &a,
                std::vector<SettingsProblem> &problems) {
   auto problem = [&problems](const char *key, const std::string &reason) { problems.push_back({key, reason}); };
@@ -273,7 +310,7 @@ void readGroup(Settings::Group group, GlucoseUnit unit,
     case Settings::Group::Thresholds: {
       const char *keys[] = {KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH};
       int16_t *targets[] = {&a.thresholds.urgentLow, &a.thresholds.low, &a.thresholds.high, &a.thresholds.veryHigh};
-      const bool mmol = unit == GlucoseUnit::MmolL;
+      const bool mmol = a.unit == GlucoseUnit::MmolL;
       bool allValid = true;
       for (size_t i = 0; i < 4; ++i) {
         const std::string *v = value(keys[i]);
@@ -291,11 +328,11 @@ void readGroup(Settings::Group group, GlucoseUnit unit,
       break;
     }
     case Settings::Group::Reminders: {
-      if (const std::string *v = value(FIELD_REMINDERS)) {
+      if (const std::string *v = value(KEY_REMINDERS)) {
         if (*v == "on" || *v == "off") {
           a.remindersOn = *v == "on";
         } else {
-          problem(FIELD_REMINDERS, "must be on or off");
+          problem(KEY_REMINDERS, "must be on or off");
         }
       }
       auto limit = [&](const char *key, uint16_t &target) {
@@ -340,6 +377,22 @@ void readGroup(Settings::Group group, GlucoseUnit unit,
       }
       break;
     }
+    case Settings::Group::RegionTime: {
+      const std::string *v = value(KEY_DEXCOM_REGION);
+      if (v != nullptr && !parseChoice(*v, REGION_TEXT, a.dexcomRegion)) {
+        problem(KEY_DEXCOM_REGION, "must be us, ous or jp");
+      }
+      v = value(KEY_TIMEZONE);
+      if (v != nullptr) {
+        const char *wrong = *v == TIME_ZONE_AUTO ? nullptr : Settings::timeZoneProblem(*v);
+        if (wrong != nullptr) {
+          problem(KEY_TIMEZONE, wrong);
+        } else {
+          a.timeZoneText = *v == TIME_ZONE_AUTO ? "" : *v;
+        }
+      }
+      break;
+    }
   }
 }
 
@@ -370,9 +423,38 @@ bool Settings::validThresholds(const Thresholds &t, GlucoseUnit unit) {
          t.high < t.veryHigh && t.veryHigh <= (mmol ? MMOL_TENTHS_MAX : MGDL_MAX);
 }
 
+Settings::Adjustable Settings::withUnit(Adjustable values, GlucoseUnit unit) {
+  if (values.unit == unit) {
+    return values;
+  }
+  values.unit = unit;
+  const bool mmol = unit == GlucoseUnit::MmolL;
+  Thresholds &t = values.thresholds;
+  int16_t *const all[] = {&t.urgentLow, &t.low, &t.high, &t.veryHigh};
+  int least = mmol ? MMOL_TENTHS_MIN : MGDL_MIN;
+  for (int16_t *value : all) {
+    const long converted = std::lround(mmol ? *value / 1.8 : *value * 1.8);
+    *value = static_cast<int16_t>(std::max<long>(converted, least));
+    least = *value + 1;
+  }
+  int most = mmol ? MMOL_TENTHS_MAX : MGDL_MAX;
+  for (int i = 3; i >= 0; --i) {
+    *all[i] = static_cast<int16_t>(std::min<int>(*all[i], most));
+    most = *all[i] - 1;
+  }
+  return values;
+}
+
+const char *Settings::timeZoneProblem(const std::string &text) {
+  TimeZone zone;
+  return text.size() <= TIME_ZONE_MAX && TimeZone::parse(text, zone)
+             ? nullptr
+             : "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3";
+}
+
 Settings::Adjustable Settings::adjustable() const {
-  return {thresholds, remindersOn,      highReminderMinutes, lowReminderMinutes, brightness,
-          rotation,   nightStartMinute, nightEndMinute,      idleOffHours};
+  return {thresholds,       remindersOn,    highReminderMinutes, lowReminderMinutes, brightness,   rotation,
+          nightStartMinute, nightEndMinute, idleOffHours,        unit,               dexcomRegion, timeZoneText};
 }
 
 void Settings::adjust(const Adjustable &values) {
@@ -385,10 +467,13 @@ void Settings::adjust(const Adjustable &values) {
   nightStartMinute = values.nightStartMinute;
   nightEndMinute = values.nightEndMinute;
   idleOffHours = values.idleOffHours;
+  unit = values.unit;
+  dexcomRegion = values.dexcomRegion;
+  timeZoneText = values.timeZoneText;
 }
 
 bool Settings::sameGroup(Group group, const Adjustable &a, const Adjustable &b) {
-  return groupValues(group, a) == groupValues(group, b);
+  return groupValues(group, a) == groupValues(group, b) && (group != Group::Thresholds || a.unit == b.unit);
 }
 
 std::vector<Settings::Group> Settings::changedGroups(const Adjustable &a, const Adjustable &b) {
@@ -401,20 +486,24 @@ std::vector<Settings::Group> Settings::changedGroups(const Adjustable &a, const 
   return changed;
 }
 
-std::vector<Settings::Field> Settings::fields(Group group, GlucoseUnit unit, const Adjustable &a) {
+std::vector<Settings::Field> Settings::fields(Group group, const Adjustable &a) {
   switch (group) {
     case Group::Thresholds:
-      return {{KEY_VERY_HIGH, thresholdText(a.thresholds.veryHigh, unit)},
-              {KEY_HIGH, thresholdText(a.thresholds.high, unit)},
-              {KEY_LOW, thresholdText(a.thresholds.low, unit)},
-              {KEY_URGENT_LOW, thresholdText(a.thresholds.urgentLow, unit)}};
+      return {{KEY_VERY_HIGH, thresholdText(a.thresholds.veryHigh, a.unit)},
+              {KEY_HIGH, thresholdText(a.thresholds.high, a.unit)},
+              {KEY_LOW, thresholdText(a.thresholds.low, a.unit)},
+              {KEY_URGENT_LOW, thresholdText(a.thresholds.urgentLow, a.unit)},
+              {KEY_UNIT, a.unit == GlucoseUnit::MmolL ? "mmol" : "mgdl"}};
     case Group::Reminders:
-      return {{FIELD_REMINDERS, a.remindersOn ? "on" : "off"},
+      return {{KEY_REMINDERS, a.remindersOn ? "on" : "off"},
               {KEY_HIGH_REMINDER_MINUTES, std::to_string(a.highReminderMinutes)},
               {KEY_LOW_REMINDER_MINUTES, std::to_string(a.lowReminderMinutes)}};
     case Group::Display:
       return {{KEY_BRIGHTNESS, BRIGHTNESS_TEXT[static_cast<int>(a.brightness)]},
               {KEY_ROTATION, ROTATION_TEXT[static_cast<int>(a.rotation)]}};
+    case Group::RegionTime:
+      return {{KEY_DEXCOM_REGION, REGION_TEXT[static_cast<int>(a.dexcomRegion)]},
+              {KEY_TIMEZONE, a.timeZoneText.empty() ? TIME_ZONE_AUTO : a.timeZoneText}};
     case Group::NightIdle: break;
   }
   return {{KEY_NIGHT_START, timeText(a.nightStartMinute)},
@@ -422,8 +511,7 @@ std::vector<Settings::Field> Settings::fields(Group group, GlucoseUnit unit, con
           {KEY_IDLE_OFF_HOURS, std::to_string(a.idleOffHours)}};
 }
 
-std::vector<SettingsProblem> Settings::readFields(Group group, GlucoseUnit unit, const std::vector<Field> &given,
-                                                  Adjustable &values) {
+std::vector<SettingsProblem> Settings::readFields(Group group, const std::vector<Field> &given, Adjustable &values) {
   std::vector<Field> trimmed = given;
   for (Field &field : trimmed) {
     field.value = trim(field.value);
@@ -437,14 +525,22 @@ std::vector<SettingsProblem> Settings::readFields(Group group, GlucoseUnit unit,
     return nullptr;
   };
   std::vector<SettingsProblem> problems;
-  for (const Field &field : fields(group, unit, values)) {
+  for (const Field &field : fields(group, values)) {
     if (value(field.key) == nullptr) {
       problems.push_back({field.key, "is missing"});
     }
   }
   Adjustable read = values;
   if (problems.empty()) {
-    readGroup(group, unit, value, read, problems);
+    readGroup(group, value, read, problems);
+    if (group == Group::Thresholds) {
+      GlucoseUnit unit = read.unit;
+      if (!parseUnit(*value(KEY_UNIT), unit)) {
+        problems.push_back({KEY_UNIT, UNIT_PROBLEM});
+      } else if (problems.empty()) {
+        read = withUnit(read, unit);
+      }
+    }
   }
   if (problems.empty()) {
     values = read;
@@ -452,11 +548,12 @@ std::vector<SettingsProblem> Settings::readFields(Group group, GlucoseUnit unit,
   return problems;
 }
 
-std::vector<uint8_t> Settings::encodeStored(Group group, GlucoseUnit unit, const Adjustable &values,
-                                            const Adjustable &file) {
+std::vector<uint8_t> Settings::encodeStored(Group group, const Adjustable &values, const Adjustable &file) {
   // Only thresholds depend on the unit; the other groups must survive a change of it.
-  const bool mmolThresholds = group == Group::Thresholds && unit == GlucoseUnit::MmolL;
-  std::vector<uint8_t> record = {STORED_VERSION, static_cast<uint8_t>(mmolThresholds ? 1 : 0)};
+  const bool thresholds = group == Group::Thresholds;
+  std::vector<uint8_t> record = {
+      thresholds && values.unit != file.unit ? STORED_VERSION_OTHER_UNIT : STORED_VERSION,
+      static_cast<uint8_t>(thresholds && values.unit == GlucoseUnit::MmolL ? 1 : 0)};
   for (const Adjustable *a : {&values, &file}) {
     for (int16_t value : groupValues(group, *a)) {
       record.push_back(static_cast<uint8_t>(value & 0xFF));
@@ -466,19 +563,21 @@ std::vector<uint8_t> Settings::encodeStored(Group group, GlucoseUnit unit, const
   return record;
 }
 
-bool Settings::decodeStored(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit, const Adjustable &file,
+bool Settings::decodeStored(Group group, const std::vector<uint8_t> &record, const Adjustable &file,
                             Adjustable &values) {
-  const size_t count = groupValues(group, file).size();
-  if (record.size() != STORED_HEADER_BYTES + 2 * count * 2) {
+  if (record.size() < STORED_HEADER_BYTES || record.size() % 2 != 0) {
     return false;
   }
   std::vector<int16_t> numbers;
-  for (size_t i = STORED_HEADER_BYTES; i < STORED_HEADER_BYTES + 2 * count; i += 2) {
+  for (size_t i = STORED_HEADER_BYTES; i < record.size(); i += 2) {
     numbers.push_back(static_cast<int16_t>(record[i] | record[i + 1] << 8));
   }
   Adjustable stored = values;
-  // The version, unit and file values must be the ones a record written now would have.
-  if (!setGroupValues(group, numbers, unit, stored) || record != encodeStored(group, unit, stored, file)) {
+  if (group == Group::Thresholds) {
+    stored.unit = record[1] == 1 ? GlucoseUnit::MmolL : GlucoseUnit::MgDl;
+  }
+  // The version, unit, file values and length must be the ones a record written now would have.
+  if (!setGroupValues(group, numbers, stored) || record != encodeStored(group, stored, file)) {
     return false;
   }
   values = stored;
@@ -521,6 +620,15 @@ std::vector<Settings::WifiNetwork> Settings::joinedNetworks(std::vector<WifiNetw
     file = withNetwork(file, n);
   }
   return file;
+}
+
+std::vector<Settings::KnownNetwork> Settings::knownNetworks(const std::vector<WifiNetwork> &file,
+                                                            const std::vector<WifiNetwork> &added) {
+  std::vector<KnownNetwork> known;
+  for (const WifiNetwork &n : joinedNetworks(file, added)) {
+    known.push_back({n.ssid, withoutNetwork(added, n.ssid).size() == added.size()});
+  }
+  return known;
 }
 
 std::vector<uint8_t> Settings::encodeNetworks(const std::vector<WifiNetwork> &added) {
@@ -667,38 +775,9 @@ SettingsResult Settings::parse(const std::string &text) {
     }
   }
 
-  if (has(KEY_DEXCOM_REGION)) {
-    const std::string &v = value(KEY_DEXCOM_REGION);
-    if (v == "us") {
-      s.dexcomRegion = Region::US;
-    } else if (v == "ous") {
-      s.dexcomRegion = Region::OUS;
-    } else if (v == "jp") {
-      s.dexcomRegion = Region::JP;
-    } else {
-      problem(KEY_DEXCOM_REGION, "must be us, ous or jp");
-    }
-  }
-
-  if (has(KEY_TIMEZONE)) {
-    if (TimeZone::parse(value(KEY_TIMEZONE), s.timeZone)) {
-      s.hasTimeZone = true;
-    } else {
-      problem(KEY_TIMEZONE, "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3");
-    }
-  }
-
-  bool unitKnown = true;
-  if (has(KEY_UNIT)) {
-    const std::string &v = value(KEY_UNIT);
-    if (v == "mgdl") {
-      s.unit = GlucoseUnit::MgDl;
-    } else if (v == "mmol") {
-      s.unit = GlucoseUnit::MmolL;
-    } else {
-      unitKnown = false;
-      problem(KEY_UNIT, "must be mgdl or mmol");
-    }
+  const bool unitKnown = !has(KEY_UNIT) || parseUnit(value(KEY_UNIT), s.unit);
+  if (!unitKnown) {
+    problem(KEY_UNIT, UNIT_PROBLEM);
   }
 
   s.thresholds = defaultThresholds(s.unit);
@@ -710,7 +789,7 @@ SettingsResult Settings::parse(const std::string &text) {
   for (Group group : GROUPS) {
     // Thresholds can only be judged once the unit is known.
     if (group != Group::Thresholds || unitKnown) {
-      readGroup(group, s.unit, given, adjustable, result.problems);
+      readGroup(group, given, adjustable, result.problems);
     }
   }
   s.adjust(adjustable);
@@ -742,6 +821,7 @@ const char *storedKey(Settings::Group group) {
     case Settings::Group::Thresholds: return "thresholds";
     case Settings::Group::Reminders: return "reminders";
     case Settings::Group::Display: return "display";
+    case Settings::Group::RegionTime: return "region_time";
     case Settings::Group::NightIdle: break;
   }
   return "night_idle";
@@ -791,7 +871,7 @@ Settings::Stored Settings::applyStored(Group group) {
     record.resize(nvs.getBytes(key, record.data(), record.size()));
   }
   Adjustable values = adjustable();
-  if (decodeStored(group, record, unit, values, values)) {
+  if (decodeStored(group, record, values, values)) {
     adjust(values);
     return Stored::Applied;
   }
@@ -799,9 +879,9 @@ Settings::Stored Settings::applyStored(Group group) {
   return Stored::Cleared;
 }
 
-bool Settings::store(Group group, GlucoseUnit unit, const Adjustable &values, const Adjustable &file) {
+bool Settings::store(Group group, const Adjustable &values, const Adjustable &file) {
   Preferences nvs;
-  const std::vector<uint8_t> record = encodeStored(group, unit, values, file);
+  const std::vector<uint8_t> record = encodeStored(group, values, file);
   return nvs.begin(NVS_NAMESPACE, false) &&
          nvs.putBytes(storedKey(group), record.data(), record.size()) == record.size();
 }

@@ -14,6 +14,7 @@ using Kind = ConfigMenu::Request::Kind;
 // The defaults: 54, 70, 180, 250 mg/dL, or 3,0 3,9 10,0 13,9 mmol/L.
 Settings::Adjustable defaults(GlucoseUnit unit = GlucoseUnit::MgDl) {
   Settings s;
+  s.unit = unit;
   s.thresholds = Settings::defaultThresholds(unit);
   return s.adjustable();
 }
@@ -27,17 +28,21 @@ Settings::Adjustable fileValues() {
 
 uint32_t now = 0;
 
-ConfigMenu openMenu(const Settings::Adjustable &active = defaults(), GlucoseUnit unit = GlucoseUnit::MgDl) {
+ConfigMenu openMenu(const Settings::Adjustable &active = defaults()) {
   now = 1000;
   ConfigMenu menu;
-  menu.begin(unit, active, fileValues());
+  menu.begin(active, fileValues());
   menu.open(now);
   return menu;
 }
 
+bool sameButton(const ConfigMenu::Button &a, const ConfigMenu::Button &b) {
+  return a.action == b.action && a.group == b.group && a.item == b.item && a.choice == b.choice;
+}
+
 ConfigMenu::Button findButton(const ConfigMenu &menu, const ConfigMenu::Button &wanted) {
   for (const auto &b : menu.buttons()) {
-    if (b.action == wanted.action && b.group == wanted.group && b.item == wanted.item && b.choice == wanted.choice) {
+    if (sameButton(b, wanted)) {
       return b;
     }
   }
@@ -69,7 +74,50 @@ void hold(ConfigMenu &menu, const ConfigMenu::Button &b, uint32_t ms) {
   menu.release(now, true);
 }
 
-void tap(ConfigMenu &menu, Action action) { hold(menu, find(menu, action), 60); }
+// Turns a list to the part with a button.
+void turnTo(ConfigMenu &menu, const ConfigMenu::Button &wanted) {
+  for (int part = 0; part < 10; ++part) {
+    bool more = false;
+    for (const auto &b : menu.buttons()) {
+      if (sameButton(b, wanted)) {
+        return;
+      }
+      more = more || b.action == Action::More;
+    }
+    if (!more) {
+      return;
+    }
+    hold(menu, find(menu, Action::More), 60);
+  }
+}
+
+void tapButton(ConfigMenu &menu, const ConfigMenu::Button &wanted) {
+  turnTo(menu, wanted);
+  hold(menu, findButton(menu, wanted), 60);
+}
+
+void tap(ConfigMenu &menu, Action action) {
+  ConfigMenu::Button wanted;
+  wanted.action = action;
+  tapButton(menu, wanted);
+}
+
+// Taps the key, network or row with this label.
+void tapLabel(ConfigMenu &menu, const std::string &label) {
+  for (const auto &b : menu.buttons()) {
+    if (b.label == label) {
+      hold(menu, b, 60);
+      return;
+    }
+  }
+  TEST_FAIL_MESSAGE(label.c_str());
+}
+
+void typeText(ConfigMenu &menu, const std::vector<std::string> &labels) {
+  for (const std::string &label : labels) {
+    tapLabel(menu, label);
+  }
+}
 
 void tap(ConfigMenu &menu, Item item) { hold(menu, find(menu, item), 60); }
 
@@ -77,7 +125,7 @@ void tap(ConfigMenu &menu, Group group) {
   ConfigMenu::Button wanted;
   wanted.action = Action::OpenGroup;
   wanted.group = group;
-  hold(menu, findButton(menu, wanted), 60);
+  tapButton(menu, wanted);
 }
 
 void choose(ConfigMenu &menu, int choice) {
@@ -85,13 +133,12 @@ void choose(ConfigMenu &menu, int choice) {
   wanted.action = Action::Choose;
   wanted.item = menu.edited();
   wanted.choice = static_cast<int16_t>(choice);
-  hold(menu, findButton(menu, wanted), 60);
+  tapButton(menu, wanted);
 }
 
 // A menu opened at the page of a group.
-ConfigMenu openGroup(Group group, const Settings::Adjustable &active = defaults(),
-                     GlucoseUnit unit = GlucoseUnit::MgDl) {
-  ConfigMenu menu = openMenu(active, unit);
+ConfigMenu openGroup(Group group, const Settings::Adjustable &active = defaults()) {
+  ConfigMenu menu = openMenu(active);
   tap(menu, group);
   return menu;
 }
@@ -113,19 +160,27 @@ void test_top_page_lists_the_groups_and_closes() {
   ConfigMenu menu = openMenu();
   assertPage(Page::Top, menu);
   const auto buttons = menu.buttons();
-  TEST_ASSERT_EQUAL(7, buttons.size());
+  TEST_ASSERT_EQUAL(7, buttons.size());  // four groups, Phone setup, More and Close
   const char *names[] = {"Thresholds", "Reminders", "Display", "Night & idle"};
   for (size_t i = 0; i < 4; ++i) {
     TEST_ASSERT_EQUAL_STRING(names[i], ConfigMenu::name(buttons[i].group));
   }
+  TEST_ASSERT_TRUE(buttons[4].action == Action::OpenSetup);
+  tap(menu, Action::More);
+  const auto second = menu.buttons();
+  TEST_ASSERT_EQUAL(5, second.size());
+  TEST_ASSERT_EQUAL_STRING("Region & time", ConfigMenu::name(second[0].group));
+  TEST_ASSERT_TRUE(second[1].action == Action::OpenWifi && second[2].action == Action::Reset);
+  tap(menu, Action::More);  // back to the first part
+  TEST_ASSERT_TRUE(menu.buttons()[4].action == Action::OpenSetup);
   tap(menu, Action::Close);
   TEST_ASSERT_FALSE(menu.isOpen());
 }
 
 void test_group_pages_list_their_settings_and_go_back() {
   ConfigMenu menu = openMenu();
-  const size_t counts[] = {4, 3, 2, 3};
-  for (size_t i = 0; i < 4; ++i) {
+  const size_t counts[] = {5, 3, 2, 3, 2};
+  for (size_t i = 0; i < 5; ++i) {
     tap(menu, Settings::GROUPS[i]);
     assertPage(Page::Group, menu);
     TEST_ASSERT_EQUAL(counts[i] + 1, menu.buttons().size());
@@ -195,7 +250,7 @@ void test_value_stops_at_neighbours_and_range() {
   hold(menu, find(menu, Action::Plus), 30000);
   TEST_ASSERT_EQUAL(400, menu.editedValue());
 
-  menu = openGroup(Group::Thresholds, defaults(GlucoseUnit::MmolL), GlucoseUnit::MmolL);
+  menu = openGroup(Group::Thresholds, defaults(GlucoseUnit::MmolL));
   tap(menu, Item::VeryLow);
   tap(menu, Action::Minus);
   TEST_ASSERT_EQUAL(29, menu.editedValue());
@@ -465,12 +520,12 @@ void test_other_touches_do_nothing_but_restart_the_timeout() {
 void test_reset_with_added_networks() {
   ConfigMenu menu = openMenu();
   TEST_ASSERT_FALSE(menu.hasAddedNetworks());
-  menu.setHasAddedNetworks(true);
+  menu.setKnownNetworks({{"Home", true}, {"Hotel", false}});
   TEST_ASSERT_TRUE(menu.hasAddedNetworks());
   tap(menu, Action::Reset);
   tap(menu, Action::Reset);
   assertRequest(Kind::Clear, menu.takeRequest());
-  menu.setHasAddedNetworks(false);  // as main does before it gives the settings back
+  menu.setKnownNetworks({{"Home", true}});  // as main does before it gives the settings back
   assertPage(Page::ConfirmReset, menu);
   menu.setActive(fileValues());
   assertPage(Page::Top, menu);
@@ -507,7 +562,7 @@ void assertButtonsFit(const ConfigMenu &menu) {
   TEST_ASSERT_TRUE(all.size() > 0);
   for (size_t i = 0; i < all.size(); ++i) {
     const auto &a = all[i];
-    TEST_ASSERT_TRUE(a.width >= 160 && a.height >= 60);
+    TEST_ASSERT_TRUE(a.width >= (a.action == Action::Key ? 112 : 160) && a.height >= 60);
     TEST_ASSERT_TRUE(a.x >= 4 && a.x + a.width <= 364 && a.y >= 4 && a.y + a.height <= 444);
     for (size_t j = i + 1; j < all.size(); ++j) {
       const auto &b = all[j];
@@ -533,8 +588,229 @@ void test_buttons_are_large_apart_and_inside_the_panel_at_every_drift() {
   tap(menu, Action::Reset);
   assertButtonsFit(menu);
   tap(menu, Action::Cancel);
+  tap(menu, Action::More);
+  assertButtonsFit(menu);
+  tap(menu, Action::OpenWifi);
+  assertButtonsFit(menu);
+  tap(menu, Action::AddNetwork);
+  assertButtonsFit(menu);
+  tap(menu, Action::OtherNetwork);
+  for (const char *layout : {"ABC", "123", "abc", "#+="}) {
+    assertButtonsFit(menu);
+    tapLabel(menu, layout);
+  }
+  assertButtonsFit(menu);
+  tapLabel(menu, "!?'\"`");
+  assertButtonsFit(menu);
+  menu.open(now);
   tap(menu, Action::OpenSetup);
   assertButtonsFit(menu);
+}
+
+// Scenario: change the unit
+void test_change_the_unit() {
+  ConfigMenu menu = openGroup(Group::Thresholds);
+  tap(menu, Item::Unit);
+  choose(menu, static_cast<int>(GlucoseUnit::MmolL));
+  const auto request = menu.takeRequest();
+  assertRequest(Kind::Store, request);
+  TEST_ASSERT_TRUE(request.group == Group::Thresholds && request.values.unit == GlucoseUnit::MmolL);
+  TEST_ASSERT_EQUAL(100, request.values.thresholds.high);
+  menu.setActive(request.values);
+  assertPage(Page::Group, menu);
+  tap(menu, Item::High);
+  tap(menu, Action::Plus);
+  TEST_ASSERT_EQUAL(101, menu.editedValue());
+}
+
+void test_choose_region_and_time_zone() {
+  ConfigMenu menu = openGroup(Group::RegionTime);
+  tap(menu, Item::DexcomRegion);
+  choose(menu, static_cast<int>(Settings::Region::JP));
+  auto request = menu.takeRequest();
+  TEST_ASSERT_TRUE(request.group == Group::RegionTime && request.values.dexcomRegion == Settings::Region::JP);
+  menu.setActive(request.values);
+  tap(menu, Item::TimeZone);
+  choose(menu, 10);
+  request = menu.takeRequest();
+  TEST_ASSERT_EQUAL_STRING("JST-9", request.values.timeZoneText.c_str());
+  TEST_ASSERT_TRUE(request.values.dexcomRegion == Settings::Region::JP);
+  menu.setActive(request.values);
+  TEST_ASSERT_EQUAL(10, ConfigMenu::valueOf(menu.active(), Item::TimeZone));
+  tap(menu, Item::TimeZone);
+  choose(menu, 0);
+  TEST_ASSERT_TRUE(menu.takeRequest().values.timeZoneText.empty());
+}
+
+void test_type_a_time_zone() {
+  Settings::Adjustable active = defaults();
+  active.timeZoneText = "MST7";
+  ConfigMenu menu = openGroup(Group::RegionTime, active);
+  tap(menu, Item::TimeZone);
+  choose(menu, ConfigMenu::OTHER_TIME_ZONE);
+  assertPage(Page::Text, menu);
+  TEST_ASSERT_EQUAL_STRING("MST7", menu.shownText().c_str());
+  tapLabel(menu, "Del");
+  tap(menu, Action::Save);
+  TEST_ASSERT_FALSE(menu.problem().empty());
+  assertRequest(Kind::None, menu.takeRequest());
+  TEST_ASSERT_EQUAL_STRING("MST", menu.shownText().c_str());
+  typeText(menu, {"123", "8"});
+  TEST_ASSERT_TRUE(menu.problem().empty());
+  tap(menu, Action::Save);
+  const auto request = menu.takeRequest();
+  assertRequest(Kind::Store, request);
+  TEST_ASSERT_EQUAL_STRING("MST8", request.values.timeZoneText.c_str());
+  menu.requestFailed();
+  assertPage(Page::Text, menu);
+  TEST_ASSERT_EQUAL_STRING("MST8", menu.shownText().c_str());
+  tap(menu, Action::Save);
+  menu.setActive(menu.takeRequest().values);
+  assertPage(Page::Group, menu);
+  TEST_ASSERT_EQUAL(ConfigMenu::OTHER_TIME_ZONE, ConfigMenu::valueOf(menu.active(), Item::TimeZone));
+}
+
+void test_every_printable_character_can_be_typed() {
+  std::string seen;
+  for (const char *layout : {"abc", "ABC", "123", "#+="}) {
+    ConfigMenu menu = openMenu();
+    tap(menu, Action::OpenWifi);
+    tap(menu, Action::AddNetwork);
+    tap(menu, Action::OtherNetwork);
+    if (std::string(layout) != "abc") {
+      tapLabel(menu, layout);
+    }
+    const auto keys = menu.buttons();
+    const size_t groups = std::string(layout) == "123" ? 0 : 8;
+    for (size_t i = 0; i < (groups == 0 ? keys.size() : groups); ++i) {
+      if (groups == 0) {
+        seen += keys[i].label.size() == 1 ? keys[i].label : "";
+        continue;
+      }
+      hold(menu, keys[i], 60);
+      for (const auto &b : menu.buttons()) {
+        seen += b.label == "space" ? " " : b.label.size() == 1 ? b.label : "";
+      }
+      tapLabel(menu, "Back");
+    }
+  }
+  TEST_ASSERT_EQUAL(95, seen.size());
+  for (char c = ' '; c <= '~'; ++c) {
+    TEST_ASSERT_TRUE(seen.find(c) != std::string::npos);
+  }
+}
+
+ConfigMenu openFound(const std::vector<Settings::KnownNetwork> &known = {{"Home", true}}) {
+  ConfigMenu menu = openMenu();
+  menu.setKnownNetworks(known);
+  tap(menu, Action::OpenWifi);
+  tap(menu, Action::AddNetwork);
+  assertRequest(Kind::FindNetworks, menu.takeRequest());
+  TEST_ASSERT_TRUE(menu.usesRadio());
+  menu.setFoundNetworks({{"Hotel", false}, {"Cafe", true}});
+  TEST_ASSERT_FALSE(menu.usesRadio());
+  return menu;
+}
+
+// Scenarios: type a password, and add a network on the device
+void test_add_a_network() {
+  ConfigMenu menu = openFound();
+  tapLabel(menu, "Hotel");
+  assertPage(Page::Text, menu);
+  typeText(menu, {"abc", "b"});
+  TEST_ASSERT_EQUAL_STRING("b", menu.shownText().c_str());
+  typeText(menu, {"123", "7"});
+  TEST_ASSERT_EQUAL_STRING("*7", menu.shownText().c_str());
+  tap(menu, Action::Save);  // too short
+  TEST_ASSERT_FALSE(menu.problem().empty());
+  TEST_ASSERT_EQUAL_STRING("**", menu.shownText().c_str());
+  typeText(menu, {"1", "2", "3", "4", "5", "6"});
+  tap(menu, Action::Save);
+  assertPage(Page::Join, menu);
+  TEST_ASSERT_TRUE(menu.usesRadio());
+  auto request = menu.takeRequest();
+  assertRequest(Kind::TestNetwork, request);
+  TEST_ASSERT_EQUAL_STRING("Hotel", request.network.ssid.c_str());
+  TEST_ASSERT_EQUAL_STRING("b7123456", request.network.password.c_str());
+
+  ConfigMenu passed = menu;
+  passed.networkTested(true, "");
+  TEST_ASSERT_TRUE(passed.joinState() == ConfigMenu::JoinState::Passed);
+  assertRequest(Kind::None, passed.takeRequest());
+  tap(passed, Action::Back);
+  assertPage(Page::Wifi, passed);
+
+  menu.networkTested(false, "wrong password?");
+  TEST_ASSERT_FALSE(menu.usesRadio());
+  assertRequest(Kind::None, menu.takeRequest());
+  TEST_ASSERT_EQUAL_STRING("wrong password?", menu.joinReason().c_str());
+  tap(menu, Action::Save);
+  request = menu.takeRequest();
+  assertRequest(Kind::SaveNetwork, request);
+  TEST_ASSERT_EQUAL_STRING("b7123456", request.network.password.c_str());
+  menu.requestDone();
+  assertPage(Page::Wifi, menu);
+}
+
+void test_open_and_typed_networks() {
+  ConfigMenu menu = openFound();
+  tapLabel(menu, "Cafe");
+  assertPage(Page::Join, menu);
+  const auto request = menu.takeRequest();
+  TEST_ASSERT_EQUAL_STRING("Cafe", request.network.ssid.c_str());
+  TEST_ASSERT_TRUE(request.network.password.empty());
+  tap(menu, Action::Cancel);
+  TEST_ASSERT_FALSE(menu.usesRadio());
+  menu.networkTested(true, "");  // too late
+  assertPage(Page::Wifi, menu);
+
+  menu = openFound();
+  tap(menu, Action::OtherNetwork);
+  tap(menu, Action::Save);  // no name
+  TEST_ASSERT_FALSE(menu.problem().empty());
+  typeText(menu, {"ghi", "h"});
+  tap(menu, Action::Save);
+  TEST_ASSERT_TRUE(menu.textKind() == ConfigMenu::TextKind::Password);
+  TEST_ASSERT_TRUE(menu.shownText().empty());
+  tap(menu, Action::Save);  // no password: an open network
+  TEST_ASSERT_EQUAL_STRING("h", menu.takeRequest().network.ssid.c_str());
+}
+
+void test_a_sixth_network_is_refused() {
+  ConfigMenu menu = openFound({{"a", false}, {"b", false}, {"c", false}, {"d", false}, {"Cafe", false}});
+  tapLabel(menu, "Hotel");
+  assertPage(Page::Found, menu);
+  TEST_ASSERT_FALSE(menu.problem().empty());
+  tapLabel(menu, "Cafe");  // already added, so only its password changes
+  assertPage(Page::Join, menu);
+}
+
+void test_forget_a_network() {
+  ConfigMenu menu = openMenu();
+  menu.setKnownNetworks({{"Home", true}, {"Hotel", false}});
+  tap(menu, Action::OpenWifi);
+  tapLabel(menu, "Home");
+  TEST_ASSERT_EQUAL(1, menu.buttons().size());  // only Back
+  tap(menu, Action::Back);
+  tapLabel(menu, "Hotel");
+  tap(menu, Action::Forget);
+  const auto request = menu.takeRequest();
+  assertRequest(Kind::ForgetNetwork, request);
+  TEST_ASSERT_EQUAL_STRING("Hotel", request.network.ssid.c_str());
+  menu.requestFailed();
+  assertPage(Page::Network, menu);
+  tap(menu, Action::Forget);
+  menu.requestDone();
+  assertPage(Page::Wifi, menu);
+}
+
+void test_timeout_drops_a_typed_password() {
+  ConfigMenu menu = openFound();
+  tapLabel(menu, "Hotel");
+  typeText(menu, {"123", "1"});
+  menu.poll(now + ConfigMenu::TIMEOUT_MS);
+  TEST_ASSERT_FALSE(menu.isOpen());
+  TEST_ASSERT_TRUE(menu.shownText().empty() && menu.networkName().empty());
 }
 
 int main() {
@@ -564,5 +840,14 @@ int main() {
   RUN_TEST(test_reset_with_added_networks);
   RUN_TEST(test_phone_setup_page);
   RUN_TEST(test_buttons_are_large_apart_and_inside_the_panel_at_every_drift);
+  RUN_TEST(test_change_the_unit);
+  RUN_TEST(test_choose_region_and_time_zone);
+  RUN_TEST(test_type_a_time_zone);
+  RUN_TEST(test_every_printable_character_can_be_typed);
+  RUN_TEST(test_add_a_network);
+  RUN_TEST(test_open_and_typed_networks);
+  RUN_TEST(test_a_sixth_network_is_refused);
+  RUN_TEST(test_forget_a_network);
+  RUN_TEST(test_timeout_drops_a_typed_password);
   return UNITY_END();
 }

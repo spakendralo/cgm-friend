@@ -27,8 +27,9 @@ struct Settings {
   };
 
   // The settings the owner can also change on the device, in groups that are stored separately.
-  enum class Group { Thresholds, Reminders, Display, NightIdle };
-  static constexpr Group GROUPS[] = {Group::Thresholds, Group::Reminders, Group::Display, Group::NightIdle};
+  enum class Group { Thresholds, Reminders, Display, NightIdle, RegionTime };
+  static constexpr Group GROUPS[] = {Group::Thresholds, Group::Reminders, Group::Display, Group::NightIdle,
+                                     Group::RegionTime};
 
   // See the fields of the same names below.
   struct Adjustable {
@@ -41,14 +42,26 @@ struct Settings {
     uint16_t nightStartMinute;
     uint16_t nightEndMinute;
     uint8_t idleOffHours;
+    GlucoseUnit unit;  // of the thresholds, with which it is stored
+    Region dexcomRegion;
+    std::string timeZoneText;
   };
 
   static constexpr int REMINDER_MINUTES_MAX = 300;
   static constexpr int IDLE_OFF_HOURS_MAX = 99;
+  // Lengths of texts, in characters.
+  static constexpr size_t TIME_ZONE_MAX = 64;
+  static constexpr size_t SSID_MAX = 32;
+  static constexpr size_t WIFI_PASSWORD_MAX = 64;
 
   struct WifiNetwork {
     std::string ssid;
     std::string password;  // empty for an open network
+  };
+  // A network in use, by name only.
+  struct KnownNetwork {
+    std::string ssid;
+    bool fromFile = false;
   };
   static constexpr int MAX_WIFI_NETWORKS = 5;
   static constexpr size_t MAX_ADDED_NETWORKS = 5;  // on the device, besides those of the file
@@ -61,9 +74,8 @@ struct Settings {
   GlucoseUnit unit = GlucoseUnit::MgDl;
   Thresholds thresholds = defaultThresholds(GlucoseUnit::MgDl);
   Brightness brightness = Brightness::Low;
-  // Set by the optional `timezone` key. Without it, local time comes from the Dexcom readings.
-  bool hasTimeZone = false;
-  TimeZone timeZone;
+  // A POSIX TZ string, or empty for `auto`: local time then comes from the Dexcom readings.
+  std::string timeZoneText;
   // Night, in minutes after local midnight: from `nightStartMinute` up to `nightEndMinute`, crossing midnight when the
   // start is later. The two always differ.
   uint16_t nightStartMinute = 22 * 60;
@@ -71,7 +83,7 @@ struct Settings {
   // Daytime hours without a touch before the display turns off; 0 never turns it off.
   uint8_t idleOffHours = 6;
   Rotation rotation = Rotation::Auto;
-  // False turns off all reminders and keeps their limits. Only changed on the device, so there is no key for it.
+  // False turns off all reminders and keeps their limits.
   bool remindersOn = true;
   // Minutes above `high` or below `low` before a reminder; 0 never reminds.
   uint16_t highReminderMinutes = 120;
@@ -82,6 +94,12 @@ struct Settings {
   // Whether thresholds lie within Dexcom's reporting range and increase from `urgentLow` to `veryHigh`.
   static bool validThresholds(const Thresholds &thresholds, GlucoseUnit unit);
 
+  // The settings with another unit, and the thresholds converted to it so that they stay valid.
+  static Adjustable withUnit(Adjustable values, GlucoseUnit unit);
+
+  // Null for a TZ string that can be used, otherwise what is wrong with it.
+  static const char *timeZoneProblem(const std::string &text);
+
   Adjustable adjustable() const;
   void adjust(const Adjustable &values);
 
@@ -91,27 +109,24 @@ struct Settings {
   // The groups in which two sets of settings differ.
   static std::vector<Group> changedGroups(const Adjustable &a, const Adjustable &b);
 
-  // A setting as text, with the key and in the form of the settings file. The reminder switch, which the file does not
-  // have, is `reminders` with `on` or `off`.
+  // A setting as text, with the key and in the form of the settings file.
   struct Field {
     std::string key;
     std::string value;
   };
   // The settings of a group, in the order of the menu.
-  static std::vector<Field> fields(Group group, GlucoseUnit unit, const Adjustable &values);
+  static std::vector<Field> fields(Group group, const Adjustable &values);
   // Reads all fields of a group into `values`, by the rules of the settings file. When any is missing or invalid, returns
-  // what is wrong and leaves `values` as they are.
-  static std::vector<SettingsProblem> readFields(Group group, GlucoseUnit unit, const std::vector<Field> &given,
-                                                 Adjustable &values);
+  // what is wrong and leaves `values` as they are. Thresholds are read in the unit `values` have, and then converted when
+  // the given unit is another one.
+  static std::vector<SettingsProblem> readFields(Group group, const std::vector<Field> &given, Adjustable &values);
 
   // The record kept for a group changed on the device: a format version, the unit for thresholds, the group's values,
   // and those the settings file gave at that time. Builds on the host, for tests.
-  static std::vector<uint8_t> encodeStored(Group group, GlucoseUnit unit, const Adjustable &values,
-                                           const Adjustable &file);
+  static std::vector<uint8_t> encodeStored(Group group, const Adjustable &values, const Adjustable &file);
   // Reads such a record into the group's fields of `values`. False, leaving `values` as they are, when it is damaged,
-  // of another version, or does not belong to this unit and these file values because the file was edited since.
-  static bool decodeStored(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit, const Adjustable &file,
-                           Adjustable &values);
+  // of another version, or does not belong to these file values because the file was edited since.
+  static bool decodeStored(Group group, const std::vector<uint8_t> &record, const Adjustable &file, Adjustable &values);
 
   // Null when the name and password are valid, otherwise what is wrong with them.
   static const char *ssidProblem(const std::string &ssid);
@@ -122,6 +137,9 @@ struct Settings {
   static std::vector<WifiNetwork> withoutNetwork(std::vector<WifiNetwork> added, const std::string &ssid);
   // The networks in use: those of the file, then the added ones. For a name in both, the added password counts.
   static std::vector<WifiNetwork> joinedNetworks(std::vector<WifiNetwork> file, const std::vector<WifiNetwork> &added);
+  // Their names. A name in both counts as added: forgetting it brings back the file's password.
+  static std::vector<KnownNetwork> knownNetworks(const std::vector<WifiNetwork> &file,
+                                                 const std::vector<WifiNetwork> &added);
 
   // The record of the added networks. Decoding a damaged record gives none and false.
   static std::vector<uint8_t> encodeNetworks(const std::vector<WifiNetwork> &added);
@@ -142,7 +160,7 @@ struct Settings {
   Stored applyStored(Group group);
 
   // Both return whether they succeeded. `file` are the values of the settings file.
-  static bool store(Group group, GlucoseUnit unit, const Adjustable &values, const Adjustable &file);
+  static bool store(Group group, const Adjustable &values, const Adjustable &file);
   // Clears all groups and the added networks.
   static bool clearStored();
 

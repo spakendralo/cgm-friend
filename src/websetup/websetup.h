@@ -18,15 +18,10 @@ constexpr const char *PAGE_URL = "http://10.77.7.1";
 constexpr uint32_t IDLE_LIMIT_MS = 10UL * 60 * 1000;  // without a phone joining or a submitted form
 constexpr uint32_t FINISH_DELAY_MS = 2000;  // lets the phone load the last page
 
-// A known network, by name only.
-struct Known {
-  std::string ssid;
-  bool fromFile = false;
-};
+using Known = Settings::KnownNetwork;
 
 // The settings the page can change.
 struct Device {
-  GlucoseUnit unit = GlucoseUnit::MgDl;
   Settings::Adjustable active = Settings().adjustable();
   Settings::Adjustable file = active;  // as the settings file gives them
 };

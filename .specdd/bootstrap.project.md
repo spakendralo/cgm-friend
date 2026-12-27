@@ -60,7 +60,9 @@ touch.disableAutoSleep();
 - Read taps by polling `touch.getTouchPoints()` over I2C. Don't use `touch.isPressed()` with the INT pin: it reads the pin level, but the CST820 only pulses it.
 - Touch INT on GPIO 21 works: it gives several FALLING pulses (about 5–30) for every tap.
 - Touch keeps working while the brightness is 0.
-- Touch coordinates match the display's pixels as they come from the driver: no swap, mirror or scaling is needed.
+- Touch coordinates from the driver need no swap or mirror, but they do need a correction (measured 2026-12-27 with 30 taps on targets by one person, 15 in each rotation). Touches are reported too far from the middle of the screen, and a bit too low and to the right: up to 40–60 px too low near the bottom.
+  - In the picture as the viewer sees it, so after turning for an upside-down picture: aimed x = 25.9 + 0.808 × reported x, aimed y = 17.1 + 0.844 × reported y. The same values fit both rotations.
+  - The typical error drops from 28 to 12 px in x and from 34 to 14 px in y. `display::aimedPoint` applies it.
 - **Two fingers can be detected, but not through SensorLib** (tested 2026-12-26). The point count in register `0x02` stays `1`, and `getTouchPoints()` returns one point.
   - Registers `0x09`–`0x0C` hold the second finger's coordinates (`0x09`/`0x0A` x, `0x0B`/`0x0C` y, high nibbles are flags). Without a second finger all four read `0xFF`. This is undocumented.
   - Read them with a separate I2C read of address `0x15` while a touch is active.

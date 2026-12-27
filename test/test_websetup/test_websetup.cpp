@@ -43,7 +43,7 @@ Command store(Settings::Group group, const std::vector<Settings::Field> &fields)
 }
 
 Command storeThresholds(const char *low, const char *high) {
-  return store(Settings::Group::Thresholds, {{"urgent_low", "54"}, {"low", low}, {"high", high}, {"very_high", "250"}});
+  return store(Settings::Group::Thresholds, {{"urgent_low", "54"}, {"low", low}, {"high", high}, {"very_high", "250"}, {"unit", "mgdl"}});
 }
 
 Flow openFlow(uint32_t now = 0, size_t added = 1, const Device &device = Device()) {
@@ -231,7 +231,7 @@ void test_finish_shows_a_last_page_and_ends() {
 
 void test_page_shows_the_settings_in_effect_in_their_unit() {
   Device device;
-  device.unit = GlucoseUnit::MmolL;
+  device.active.unit = GlucoseUnit::MmolL;
   device.active.thresholds = {30, 39, 100, 139};
   device.active.remindersOn = false;
   device.active.rotation = Settings::Rotation::UpsideDown;
@@ -371,6 +371,38 @@ void test_page_offers_to_forget_only_added_networks() {
   TEST_ASSERT_TRUE(contains(renderPage(flow, {}, TOKEN, 1), "value=forget"));
 }
 
+void test_time_zone_forms() {
+  const std::string form = "token=tok3n&action=store&group=region&dexcom_region=us&timezone=auto&timezone_typed=";
+  Command c = parseCommand(form, TOKEN);
+  TEST_ASSERT_TRUE(c.group == Settings::Group::RegionTime);
+  TEST_ASSERT_EQUAL_STRING("auto", c.fields[1].value.c_str());
+  c = parseCommand(form + "%3C%2B03%3E-3", TOKEN);  // a typed one counts
+  TEST_ASSERT_EQUAL_STRING("<+03>-3", c.fields[1].value.c_str());
+  Flow flow = openFlow();
+  flow.command(1000, c);
+  assertAction(Action::Store, flow);
+  TEST_ASSERT_TRUE(flow.values().dexcomRegion == Settings::Region::US);
+  flow.setActive(flow.values());
+  flow.stored(1100, true);
+  const std::string page = renderPage(flow, {}, TOKEN, 1);
+  TEST_ASSERT_TRUE(contains(page, "<option value='&lt;+03&gt;-3' selected>"));
+  TEST_ASSERT_TRUE(contains(page, "<option value=us selected>"));
+}
+
+void test_a_changed_unit_converts_on_the_page() {
+  Flow flow = openFlow();
+  Command c = storeThresholds("70", "200");
+  c.fields.back().value = "mmol";
+  flow.command(1000, c);
+  assertAction(Action::Store, flow);
+  TEST_ASSERT_EQUAL(111, flow.values().thresholds.high);
+}
+
+void test_the_page_never_offers_the_dexcom_credentials() {
+  const std::string page = renderPage(openFlow(), {}, TOKEN, 1);
+  TEST_ASSERT_FALSE(contains(page, "dexcom_username") || contains(page, "dexcom_password"));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_qr_text);
@@ -395,5 +427,8 @@ int main() {
   RUN_TEST(test_access_point_that_does_not_open);
   RUN_TEST(test_page_escapes_names_and_never_has_a_password);
   RUN_TEST(test_page_offers_to_forget_only_added_networks);
+  RUN_TEST(test_time_zone_forms);
+  RUN_TEST(test_a_changed_unit_converts_on_the_page);
+  RUN_TEST(test_the_page_never_offers_the_dexcom_credentials);
   return UNITY_END();
 }

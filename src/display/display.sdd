@@ -84,6 +84,8 @@ Must:
     drift and the idle count are unchanged by it, and it does not count as a touch.
   At 180°, touch coordinates are turned with the picture before a touch is judged, so a swipe to the viewer's left
     is a swipe to the left in either rotation.
+  Touch coordinates are then corrected to where the finger was aimed, by a scale and a shift measured on the board that are
+    the same in both rotations. Without it, a tap low on the screen lands 40 to 60 px below its target.
   The graph shows the readings of the chosen time window, the last 1, 3 or 6 hours, from @GlucoseHistory as white
     dots, placed by their own timestamps on a time axis that ends at the current time. Dots are not joined, so missing
     readings leave a visible gap.
@@ -126,6 +128,10 @@ Must:
   The other settings in the menu are shown as `On` or `Off`, minutes such as `120 min`, hours such as `6 h`, local times
     such as `22:00`, `High`, `Medium` or `Low`, and `Auto`, `0` or `180`. A limit or idle timeout of `0` is shown as
     `Off`. On a page of choices, the active one is highlighted.
+  The unit is shown as `mg/dL` or `mmol/L`, the region as `US`, `Outside US` or `Japan`, and the time zone as `Auto`, the
+    name of a common zone or `Custom`.
+  A text being typed that is too wide for the line is shown with its end. A password is only drawn as @ConfigMenu masks
+    it. Network names in the menu that are too wide end with `...`.
   The setup page of the menu shows the state of web setup it was last given: a QR code that joins the access point, with
     the access point's name and password and the page's address as text below it, or a title with a message, such as the
     result of a test. The QR code is dark on white with a white margin of 4 modules. Characters the font does not
@@ -135,6 +141,8 @@ Must:
   New settings given to @GlucoseScreen.setAdjustable apply at once, without changing the graph window.
   New thresholds apply to the band colours, the graph and the reminders. The time out of range is then worked out again
     from @GlucoseHistory; a snooze or ignore stays in force.
+  A new unit applies to every value shown, the graph and the reminders, together with the thresholds in it. A new time
+    zone applies to the clock and to night hours.
   New reminder limits and the reminder switch apply to a reminder already shown: it is hidden, and no further sound is
     due, when it is switched off or its new limit is not reached. A snooze or ignore stays in force.
   A new starting brightness also becomes the current level. Other changes leave the current level as it is.
@@ -186,7 +194,11 @@ Exposes:
   @GlucoseScreen.takeMenuRequest
   @GlucoseScreen.setAdjustable
   @GlucoseScreen.menuRequestFailed
-  @GlucoseScreen.setHasAddedNetworks
+  @GlucoseScreen.setKnownNetworks
+  @GlucoseScreen.setFoundNetworks
+  @GlucoseScreen.networkTested
+  @GlucoseScreen.menuRequestDone
+  @GlucoseScreen.menuUsesRadio
   @GlucoseScreen.showWebSetup
   @GlucoseScreen.endWebSetup
 
@@ -216,6 +228,10 @@ Tasks:
   [x] #22 Check on the board that each setting changed in the menu applies at once and survives a restart, also a
     rotation changed from a fixed one to `auto`.
   [x] #23 Draw the setup page of the menu.
+  [x] #25 Draw the text editor and the pages for Wi-Fi networks, and apply a changed unit and time zone at once.
+  [ ] #26 Check on the board that the keys and long network names are readable, and that a changed unit applies at once.
+  [x] #27 Correct touch coordinates by taps on targets, measured on the board.
+  [x] #28 Check on the board that the keys of the text editor are hit where they are tapped.
   [ ] #24 Check on the board that phones read the QR code at every brightness.
 
 Done when:
@@ -241,6 +257,11 @@ Scenario: changed threshold applies at once
   When `high` is changed to `200` and the menu is closed
   Then the value is drawn in the in-range colour and the graph's line is at `200`
   And no reminder for high is shown
+
+Scenario: changed unit applies at once
+  Given a value of `190` mg/dL is shown in the high colour
+  When the unit is changed to mmol/L and the menu is closed
+  Then the value is `10,6`, still in the high colour, and the graph's line for high is labelled `10,0`
 
 Scenario: reminders switched off while one is shown
   Given `High for 2 h` is shown and beeps every minute

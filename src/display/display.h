@@ -33,6 +33,7 @@ struct MenuValue {
   std::string value;
   std::string unit;  // `min`, `h` or empty
 };
+// `unit` is that of a threshold.
 MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit);
 
 // A network name as the fonts can show it: every character outside printable ASCII becomes one `?`.
@@ -114,9 +115,9 @@ class Reminder {
 
   void begin(const Settings &settings);
 
-  // Judges the readings by new thresholds from the next update on. The time out of range is worked out again from the
+  // Judges the readings by new thresholds, in their unit, from the next update on. The time out of range is worked out again from the
   // history; a snooze or ignore stays in force.
-  void setThresholds(const Settings::Thresholds &thresholds);
+  void setThresholds(const Settings::Thresholds &thresholds, GlucoseUnit unit);
 
   // Applies new limits, in minutes, and the switch for all reminders. A shown reminder and its sound are judged again by
   // the next update; a snooze or ignore stays in force.
@@ -195,6 +196,11 @@ struct Point {
 // A touch point as the driver reports it, in the coordinates of the picture as the viewer sees it: turned by 180°
 // together with an upside-down picture.
 Point turnTouch(int16_t x, int16_t y, bool upsideDown);
+
+// Where a finger was aimed, for a touch point as the viewer sees it. Measured on the board with 30 taps on targets, half
+// of them upside down (2026-12-27): touches are reported too far from the middle of the screen, and a bit too low and to
+// the right. That is the same in both rotations.
+Point aimedPoint(Point touched);
 
 // A touch, judged when the finger lifts.
 enum class Touch { Tap, SwipeLeft, SwipeRight, TwoFingers };
@@ -353,15 +359,20 @@ class GlucoseScreen {
   // settings file, to which the menu's reset goes back.
   void applySettings(const Settings &settings, const Settings::Adjustable &file);
 
-  // What the owner asked for in the menu since the last call. The caller stores or clears the settings and answers with
-  // setAdjustable() or menuRequestFailed().
+  // What the owner asked for in the menu since the last call. See ConfigMenu::Request for the answers.
   ConfigMenu::Request takeMenuRequest() { return menu_.takeRequest(); }
   // Applies changed settings at once. The rotation is set with setRotation().
   void setAdjustable(const Settings::Adjustable &values);
+  void menuRequestDone();
   void menuRequestFailed();
 
-  // Whether a reset in the menu would forget Wi-Fi networks. After applySettings().
-  void setHasAddedNetworks(bool has) { menu_.setHasAddedNetworks(has); }
+  // The networks in use, for the menu. After applySettings().
+  void setKnownNetworks(const std::vector<Settings::KnownNetwork> &known) { menu_.setKnownNetworks(known); }
+  // The results of a search and of a test that the menu asked for.
+  void setFoundNetworks(const std::vector<ConfigMenu::FoundNetwork> &found);
+  void networkTested(bool ok, const std::string &reason);
+  // Whether the menu still waits for one of them.
+  bool menuUsesRadio() const { return menu_.usesRadio(); }
   // The state of web setup, for the menu's setup page. Opens the menu at that page when `open` is set.
   void showWebSetup(const WebSetupView &view, bool open = false);
   // Setup has ended by itself.
@@ -396,6 +407,11 @@ class GlucoseScreen {
   void handleTouch(display::Touch t);
   void drawMenu();
   void drawWebSetup();
+  void drawMenuHead(const std::vector<ConfigMenu::Group> &changed);
+  void drawJoin();
+  void setZone(const std::string &text);
+  // The text cut to a width, with `...` for what is missing at its end, or without its start when `keepEnd` is set.
+  std::string fitted(const std::string &text, const uint8_t *font, int16_t width, bool keepEnd = false);
   void showMenuOrReading();
   int16_t graphRowFor(int16_t value, const display::GraphScale &scale, int16_t top, int16_t bottom);
   // The width of the drawn pixels. `left`, when given, is how far they start right of the cursor.

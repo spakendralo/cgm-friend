@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // A POSIX TZ string, such as `CET-1CEST,M3.5.0,M10.5.0/3`, evaluated without the C library's time zone state.
 struct TimeZone {
@@ -22,6 +23,13 @@ struct TimeZone {
 
   // Parses a whole TZ string. Returns false, leaving `zone` unchanged, when any part of it is invalid.
   static bool parse(const std::string &text, TimeZone &zone);
+
+  // A time zone to choose by name.
+  struct Common {
+    const char *name;
+    const char *text;  // its TZ string
+  };
+  static const std::vector<Common> &common();
 
   // The offset from UTC in minutes at a UTC time, in seconds since the Unix epoch.
   int16_t offsetMinutesAt(int64_t epochSec) const;

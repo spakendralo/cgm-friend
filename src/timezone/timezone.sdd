@@ -23,6 +23,7 @@ Must:
   Text that does not match this form is rejected as a whole.
   The offset at a UTC time is exact at both changeovers, also for the southern hemisphere, where daylight saving time
     spans the new year.
+  A list of common time zones, each with a short name such as `Berlin` and its TZ string, is available for choosing one.
 
 Must not:
   Read or set the `TZ` environment variable or the C library's time zone state.
@@ -30,6 +31,7 @@ Must not:
 Exposes:
   @TimeZone.parse
   @TimeZone.offsetMinutesAt
+  @TimeZone.common
 
 Done when:
   Parsing, rejection of invalid strings and the offset at and around both changeovers are covered by native tests

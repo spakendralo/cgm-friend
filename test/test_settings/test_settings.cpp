@@ -54,8 +54,8 @@ void test_spec_example_file() {
       "# optional: overrides the time zone taken from the Dexcom readings\n"
       "timezone=CET-1CEST,M3.5.0,M10.5.0/3\n");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(r.status));
-  TEST_ASSERT_TRUE(r.settings.hasTimeZone);
-  TEST_ASSERT_EQUAL(3600, r.settings.timeZone.standardOffsetSec);
+  TEST_ASSERT_TRUE(!r.settings.timeZoneText.empty());
+  TEST_ASSERT_EQUAL_STRING("CET-1CEST,M3.5.0,M10.5.0/3", r.settings.timeZoneText.c_str());
   TEST_ASSERT_EQUAL(1, static_cast<int>(r.settings.wifiNetworks.size()));
   TEST_ASSERT_EQUAL_STRING("HomeNet", r.settings.wifiNetworks[0].ssid.c_str());
   TEST_ASSERT_EQUAL_STRING("jane_doe", r.settings.dexcomUsername.c_str());
@@ -78,7 +78,7 @@ void test_defaults() {
   TEST_ASSERT_EQUAL(70, r.settings.thresholds.low);
   TEST_ASSERT_EQUAL(180, r.settings.thresholds.high);
   TEST_ASSERT_EQUAL(250, r.settings.thresholds.veryHigh);
-  TEST_ASSERT_FALSE(r.settings.hasTimeZone);
+  TEST_ASSERT_FALSE(!r.settings.timeZoneText.empty());
   TEST_ASSERT_EQUAL(22 * 60, r.settings.nightStartMinute);
   TEST_ASSERT_EQUAL(7 * 60, r.settings.nightEndMinute);
   TEST_ASSERT_EQUAL(6, r.settings.idleOffHours);
@@ -134,15 +134,17 @@ void test_reminder_limits() {
 void test_timezone_key() {
   const SettingsResult ok = Settings::parse(REQUIRED + "timezone = <+03>-3\n");
   TEST_ASSERT_EQUAL(static_cast<int>(SettingsStatus::Ok), static_cast<int>(ok.status));
-  TEST_ASSERT_TRUE(ok.settings.hasTimeZone);
-  TEST_ASSERT_EQUAL(10800, ok.settings.timeZone.standardOffsetSec);
+  TEST_ASSERT_TRUE(!ok.settings.timeZoneText.empty());
+  TEST_ASSERT_EQUAL_STRING("<+03>-3", ok.settings.timeZoneText.c_str());
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "timezone=auto\n").status == SettingsStatus::Ok);
+  TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "timezone=<" + std::string(70, 'x') + ">0\n"), "timezone"));
 
   for (const char *bad : {"Europe/Vienna", "CET-1CEST", ""}) {
     const SettingsResult r = Settings::parse(REQUIRED + "timezone=" + bad + "\n");
     TEST_ASSERT_EQUAL_MESSAGE(static_cast<int>(SettingsStatus::Invalid), static_cast<int>(r.status), bad);
     TEST_ASSERT_TRUE_MESSAGE(hasProblem(r, "timezone", "must be a POSIX TZ string such as CET-1CEST,M3.5.0,M10.5.0/3"),
                              bad);
-    TEST_ASSERT_FALSE(r.settings.hasTimeZone);
+    TEST_ASSERT_FALSE(!r.settings.timeZoneText.empty());
   }
 }
 
@@ -445,17 +447,18 @@ const Settings::Adjustable FILE_VALUES = Settings().adjustable();  // the defaul
 
 // Every setting differs from the file's.
 Settings::Adjustable savedValues() {
-  return {{55, 72, 200, 260}, false, 95, 0, Settings::Brightness::High, Settings::Rotation::UpsideDown, 0, 1439, 99};
+  return {{55, 72, 200, 260}, false, 95, 0, Settings::Brightness::High, Settings::Rotation::UpsideDown, 0, 1439, 99,
+          GlucoseUnit::MgDl, Settings::Region::JP, "JST-9"};
 }
 
-std::vector<uint8_t> encode(Group group, const Settings::Adjustable &values, GlucoseUnit unit = GlucoseUnit::MgDl) {
-  return Settings::encodeStored(group, unit, values, FILE_VALUES);
+std::vector<uint8_t> encode(Group group, const Settings::Adjustable &values) {
+  return Settings::encodeStored(group, values, FILE_VALUES);
 }
 
-void assertRejected(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit = GlucoseUnit::MgDl,
+void assertRejected(Group group, const std::vector<uint8_t> &record,
                     const Settings::Adjustable &file = FILE_VALUES) {
   Settings::Adjustable values = file;
-  TEST_ASSERT_FALSE(Settings::decodeStored(group, record, unit, file, values));
+  TEST_ASSERT_FALSE(Settings::decodeStored(group, record, file, values));
   for (Group g : Settings::GROUPS) {
     TEST_ASSERT_TRUE(Settings::sameGroup(g, file, values));  // untouched
   }
@@ -469,7 +472,7 @@ void test_a_stored_group_overrides_the_same_file_and_only_itself() {
     Settings::Adjustable values = FILE_VALUES;
     // As at startup: the result replaces the file's values in place.
     TEST_ASSERT_TRUE(
-        Settings::decodeStored(group, encode(group, savedValues()), GlucoseUnit::MgDl, values, values));
+        Settings::decodeStored(group, encode(group, savedValues()), values, values));
     for (Group g : Settings::GROUPS) {
       TEST_ASSERT_TRUE(Settings::sameGroup(g, g == group ? savedValues() : FILE_VALUES, values));
     }
@@ -485,34 +488,37 @@ void test_the_threshold_record_keeps_its_format() {
 // Scenario: newer file edit wins
 void test_a_file_with_any_other_threshold_wins() {
   const auto record = encode(Group::Thresholds, savedValues());
-  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({53, 70, 180, 250}));
-  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({54, 71, 180, 250}));
-  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({54, 70, 170, 250}));
-  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({54, 70, 180, 251}));
+  assertRejected(Group::Thresholds, record, withThresholds({53, 70, 180, 250}));
+  assertRejected(Group::Thresholds, record, withThresholds({54, 71, 180, 250}));
+  assertRejected(Group::Thresholds, record, withThresholds({54, 70, 170, 250}));
+  assertRejected(Group::Thresholds, record, withThresholds({54, 70, 180, 251}));
 }
 
 // Scenario: newer file edit wins for its group only, and unrelated file edit
 void test_a_file_edit_drops_only_its_own_group() {
   Settings::Adjustable file = FILE_VALUES;
   file.nightStartMinute = 21 * 60;
-  assertRejected(Group::NightIdle, encode(Group::NightIdle, savedValues()), GlucoseUnit::MgDl, file);
+  assertRejected(Group::NightIdle, encode(Group::NightIdle, savedValues()), file);
   for (Group group : {Group::Thresholds, Group::Reminders, Group::Display}) {
     Settings::Adjustable values = file;
-    TEST_ASSERT_TRUE(Settings::decodeStored(group, encode(group, savedValues()), GlucoseUnit::MgDl, file, values));
+    TEST_ASSERT_TRUE(Settings::decodeStored(group, encode(group, savedValues()), file, values));
   }
 }
 
 // Scenario: unit changed
 void test_a_changed_unit_drops_only_thresholds() {
   Settings mmol;
+  mmol.unit = GlucoseUnit::MmolL;
   mmol.thresholds = Settings::defaultThresholds(GlucoseUnit::MmolL);
   const auto record = encode(Group::Thresholds, savedValues());
-  assertRejected(Group::Thresholds, record, GlucoseUnit::MmolL, mmol.adjustable());
-  assertRejected(Group::Thresholds, record, GlucoseUnit::MmolL);  // even with equal numbers
-  for (Group group : {Group::Reminders, Group::Display, Group::NightIdle}) {
+  assertRejected(Group::Thresholds, record, mmol.adjustable());
+  Settings::Adjustable equalNumbers = FILE_VALUES;
+  equalNumbers.unit = GlucoseUnit::MmolL;
+  assertRejected(Group::Thresholds, record, equalNumbers);
+  for (Group group : {Group::Reminders, Group::Display, Group::NightIdle, Group::RegionTime}) {
     Settings::Adjustable values = mmol.adjustable();
     TEST_ASSERT_TRUE(
-        Settings::decodeStored(group, encode(group, savedValues()), GlucoseUnit::MmolL, values, values));
+        Settings::decodeStored(group, encode(group, savedValues()), values, values));
   }
 }
 
@@ -571,15 +577,18 @@ void test_adjust_sets_every_adjustable_setting() {
 
 void test_fields_are_read_back_as_written() {
   Settings::Adjustable mmol = savedValues();
-  mmol.thresholds = {30, 39, 100, 139};
-  TEST_ASSERT_EQUAL_STRING("3,9", Settings::fields(Group::Thresholds, GlucoseUnit::MmolL, mmol)[2].value.c_str());
-  TEST_ASSERT_EQUAL_STRING("22:00", Settings::fields(Group::NightIdle, GlucoseUnit::MgDl, FILE_VALUES)[0].value.c_str());
-  TEST_ASSERT_EQUAL_STRING("07:00", Settings::fields(Group::NightIdle, GlucoseUnit::MgDl, FILE_VALUES)[1].value.c_str());
+  mmol.unit = GlucoseUnit::MmolL;
+  mmol.thresholds = {31, 40, 101, 140};
+  TEST_ASSERT_EQUAL_STRING("4,0", Settings::fields(Group::Thresholds, mmol)[2].value.c_str());
+  TEST_ASSERT_EQUAL_STRING("22:00", Settings::fields(Group::NightIdle, FILE_VALUES)[0].value.c_str());
+  TEST_ASSERT_EQUAL_STRING("07:00", Settings::fields(Group::NightIdle, FILE_VALUES)[1].value.c_str());
   for (Group group : Settings::GROUPS) {
-    Settings::Adjustable read = FILE_VALUES;
-    const auto fields = Settings::fields(group, GlucoseUnit::MmolL, mmol);
-    TEST_ASSERT_TRUE(Settings::readFields(group, GlucoseUnit::MmolL, fields, read).empty());
-    const auto changed = Settings::changedGroups(FILE_VALUES, read);
+    Settings::Adjustable file = FILE_VALUES;
+    file.unit = GlucoseUnit::MmolL;
+    file.thresholds = Settings::defaultThresholds(file.unit);
+    Settings::Adjustable read = file;
+    TEST_ASSERT_TRUE(Settings::readFields(group, Settings::fields(group, mmol), read).empty());
+    const auto changed = Settings::changedGroups(file, read);
     TEST_ASSERT_EQUAL(1, changed.size());
     TEST_ASSERT_TRUE(changed[0] == group && Settings::sameGroup(group, mmol, read));
   }
@@ -589,7 +598,7 @@ void test_wrong_fields_change_nothing() {
   using Fields = std::vector<Settings::Field>;
   Settings::Adjustable values = FILE_VALUES;
   auto problems = [&](Group group, const Fields &fields) {
-    const auto all = Settings::readFields(group, GlucoseUnit::MgDl, fields, values);
+    const auto all = Settings::readFields(group, fields, values);
     TEST_ASSERT_TRUE(Settings::changedGroups(FILE_VALUES, values).empty());
     std::string text;
     for (const SettingsProblem &p : all) {
@@ -599,9 +608,9 @@ void test_wrong_fields_change_nothing() {
   };
   TEST_ASSERT_EQUAL_STRING(
       "high must be above low;",
-      problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "180"}, {"high", "170"}, {"very_high", "250"}}).c_str());
+      problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "180"}, {"high", "170"}, {"very_high", "250"}, {"unit", "mgdl"}}).c_str());
   TEST_ASSERT_EQUAL_STRING("very_high is missing;",
-                           problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "70"}, {"high", "170"}}).c_str());
+                           problems(Group::Thresholds, {{"urgent_low", "54"}, {"low", "70"}, {"high", "170"}, {"unit", "mgdl"}}).c_str());
   TEST_ASSERT_EQUAL_STRING(
       "reminders must be on or off;low_reminder_minutes must be a whole number of minutes from 0 to 300;",
       problems(Group::Reminders,
@@ -613,8 +622,97 @@ void test_wrong_fields_change_nothing() {
       problems(Group::NightIdle, {{"night_start", "7:00"}, {"night_end", " 07:00 "}, {"idle_off_hours", "1"}}).c_str());
 }
 
-void test_the_reminder_switch_is_no_key_of_the_file() {
-  TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "reminders=off\n"), "reminders", "unknown key"));
+void test_the_reminder_switch_in_the_file() {
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED).settings.remindersOn);
+  const SettingsResult off = Settings::parse(REQUIRED + "reminders=off\nhigh_reminder_minutes=60\n");
+  TEST_ASSERT_TRUE(off.status == SettingsStatus::Ok);
+  TEST_ASSERT_FALSE(off.settings.remindersOn);
+  TEST_ASSERT_EQUAL(60, off.settings.highReminderMinutes);
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "reminders=on\n").settings.remindersOn);
+  TEST_ASSERT_TRUE(hasProblem(Settings::parse(REQUIRED + "reminders=0\n"), "reminders", "must be on or off"));
+}
+
+void assertThresholds(const Settings::Thresholds &expected, const Settings::Thresholds &t) {
+  TEST_ASSERT_EQUAL(expected.urgentLow, t.urgentLow);
+  TEST_ASSERT_EQUAL(expected.low, t.low);
+  TEST_ASSERT_EQUAL(expected.high, t.high);
+  TEST_ASSERT_EQUAL(expected.veryHigh, t.veryHigh);
+}
+
+// Scenarios: unit changed on the device, and thresholds too close for the other unit
+void test_a_changed_unit_converts_the_thresholds() {
+  const Settings::Adjustable mmol = Settings::withUnit(FILE_VALUES, GlucoseUnit::MmolL);
+  TEST_ASSERT_TRUE(mmol.unit == GlucoseUnit::MmolL);
+  assertThresholds({30, 39, 100, 139}, mmol.thresholds);
+  assertThresholds({54, 70, 180, 250}, Settings::withUnit(mmol, GlucoseUnit::MgDl).thresholds);
+  assertThresholds({30, 39, 40, 139},
+                   Settings::withUnit(withThresholds({54, 70, 71, 250}), GlucoseUnit::MmolL).thresholds);
+  assertThresholds({22, 23, 24, 25}, Settings::withUnit(withThresholds({40, 41, 42, 43}), GlucoseUnit::MmolL).thresholds);
+  assertThresholds({219, 220, 221, 222},
+                   Settings::withUnit(withThresholds({397, 398, 399, 400}), GlucoseUnit::MmolL).thresholds);
+}
+
+void test_every_conversion_of_valid_thresholds_is_valid() {
+  for (GlucoseUnit unit : {GlucoseUnit::MgDl, GlucoseUnit::MmolL}) {
+    const GlucoseUnit other = unit == GlucoseUnit::MgDl ? GlucoseUnit::MmolL : GlucoseUnit::MgDl;
+    for (int i = 0; i <= 400; ++i) {
+      for (int gap : {1, 2, 7}) {
+        Settings::Adjustable a = FILE_VALUES;
+        a.unit = unit;
+        a.thresholds = {static_cast<int16_t>(i), static_cast<int16_t>(i + gap), static_cast<int16_t>(i + 2 * gap),
+                        static_cast<int16_t>(i + 3 * gap)};
+        if (Settings::validThresholds(a.thresholds, unit)) {
+          TEST_ASSERT_TRUE(Settings::validThresholds(Settings::withUnit(a, other).thresholds, other));
+        }
+      }
+    }
+  }
+}
+
+void test_a_unit_changed_on_the_device_survives_a_restart() {
+  const Settings::Adjustable mmol = Settings::withUnit(savedValues(), GlucoseUnit::MmolL);
+  const auto record = encode(Group::Thresholds, mmol);
+  TEST_ASSERT_EQUAL(2, record[0]);
+  Settings::Adjustable values = FILE_VALUES;
+  TEST_ASSERT_TRUE(Settings::decodeStored(Group::Thresholds, record, values, values));
+  TEST_ASSERT_TRUE(Settings::sameGroup(Group::Thresholds, mmol, values));
+  assertRejected(Group::Thresholds, record, mmol);  // the file now has that unit itself
+}
+
+void test_a_unit_read_with_thresholds_converts_them() {
+  Settings::Adjustable values = FILE_VALUES;
+  std::vector<Settings::Field> fields = {
+      {"urgent_low", "54"}, {"low", "70"}, {"high", "200"}, {"very_high", "250"}, {"unit", "mmol"}};
+  TEST_ASSERT_TRUE(Settings::readFields(Group::Thresholds, fields, values).empty());
+  assertThresholds({30, 39, 111, 139}, values.thresholds);
+  fields.back().value = "mg";
+  values = FILE_VALUES;
+  TEST_ASSERT_EQUAL(1, Settings::readFields(Group::Thresholds, fields, values).size());
+  TEST_ASSERT_TRUE(Settings::sameGroup(Group::Thresholds, FILE_VALUES, values));
+}
+
+void test_an_edited_region_or_time_zone_wins_and_auto_is_kept() {
+  const auto record = encode(Group::RegionTime, savedValues());
+  Settings::Adjustable file = FILE_VALUES;
+  file.timeZoneText = "HST10";
+  assertRejected(Group::RegionTime, record, file);
+  Settings::Adjustable toAuto = file;
+  toAuto.timeZoneText.clear();
+  Settings::Adjustable values = file;
+  TEST_ASSERT_TRUE(Settings::decodeStored(Group::RegionTime, Settings::encodeStored(Group::RegionTime, toAuto, file),
+                                          values, values));
+  TEST_ASSERT_TRUE(values.timeZoneText.empty());
+  Settings::Adjustable invalid = file;
+  invalid.timeZoneText = "CET-1CEST";
+  assertRejected(Group::RegionTime, Settings::encodeStored(Group::RegionTime, invalid, file), file);
+}
+
+void test_known_networks_tell_where_they_come_from() {
+  const auto known = Settings::knownNetworks({{"Home", ""}, {"Office", ""}}, {{"Home", ""}, {"Hotel", ""}});
+  TEST_ASSERT_EQUAL(3, known.size());
+  TEST_ASSERT_FALSE(known[0].fromFile);
+  TEST_ASSERT_TRUE(known[1].fromFile);
+  TEST_ASSERT_FALSE(known[2].fromFile);
 }
 
 int main() {
@@ -663,6 +761,12 @@ int main() {
   RUN_TEST(test_adjust_sets_every_adjustable_setting);
   RUN_TEST(test_fields_are_read_back_as_written);
   RUN_TEST(test_wrong_fields_change_nothing);
-  RUN_TEST(test_the_reminder_switch_is_no_key_of_the_file);
+  RUN_TEST(test_the_reminder_switch_in_the_file);
+  RUN_TEST(test_a_changed_unit_converts_the_thresholds);
+  RUN_TEST(test_every_conversion_of_valid_thresholds_is_valid);
+  RUN_TEST(test_a_unit_changed_on_the_device_survives_a_restart);
+  RUN_TEST(test_a_unit_read_with_thresholds_converts_them);
+  RUN_TEST(test_an_edited_region_or_time_zone_wins_and_auto_is_kept);
+  RUN_TEST(test_known_networks_tell_where_they_come_from);
   return UNITY_END();
 }

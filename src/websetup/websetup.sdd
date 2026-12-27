@@ -22,7 +22,7 @@ Must:
   The name and password are available as text and as the content of a QR code that phones use to join a network.
   Phones that check for a login page after joining are led to the setup page. It is also at `http://10.77.7.1`.
   Only clients of the access point reach the page, not the network the device is connected to.
-  The page has the parts `Wi-Fi`, the four groups of settings that the menu has, and `Reset`, which open and close when
+  The page has the parts `Wi-Fi`, the groups of settings that the menu has, and `Reset`, which open and close when
     their title is tapped. After a form was submitted, its part is open. `Wi-Fi` is open at first when no network is
     known.
   The page works without anything from the internet.
@@ -38,6 +38,8 @@ Must:
     during a test. The page follows them when the phone is still, or again, connected.
   Each group shows its settings in effect, under the names they have in the menu, thresholds in the unit from @Settings,
     and has its own `Save`. A submitted group is checked by @Settings.readFields.
+  The time zone is chosen from `auto` and the zones of @TimeZone.common, or typed as a POSIX TZ string.
+  The page says that a changed unit converts the thresholds, which are typed in the unit in effect.
   A group with a missing or invalid value is refused as a whole, with what is wrong with each. A valid one that changes
     something is reported to be stored, without a further question. What was typed stays in the form until it is stored
     or another form is submitted.
@@ -54,13 +56,13 @@ Must:
 Must not:
   Show a Wi-Fi password on the page, or log one, including that of the access point.
   Store networks or settings itself.
-  Offer to change the settings that only the settings file has: the unit, the Dexcom region and credentials, and the
-    time zone.
+  Offer to change the Dexcom username or password, which only the settings file has.
 
 Depends on:
   @WifiConnection
   @Settings
   @ConfigMenu
+  @TimeZone
   @DNSServer
   @httpd_start
 
@@ -77,6 +79,7 @@ Tasks:
   [ ] #2 Check on the board that an iPhone and an Android phone open the page, also while the device is connected.
   [ ] #3 Check on the board that a wrong password, a network out of range and a successful test are reported.
   [x] #4 Change and reset the device's settings on the page, and end setup with `Finish`.
+  [x] #6 Change the unit, the Dexcom region and the time zone on the page.
   [ ] #5 Check on the board that each group saved on a phone applies at once, and that `Reset` and `Finish` work.
 
 Done when:
