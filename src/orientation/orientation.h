@@ -19,6 +19,12 @@ class OrientationTracker {
   // A sample could not be read: the rotation stays and the hold time starts again.
   void readFailed() { pending_ = false; }
 
+  // Starts over at this rotation, which stays until the first position is seen.
+  void restart(bool upsideDown) {
+    *this = OrientationTracker();
+    upsideDown_ = upsideDown;
+  }
+
   bool upsideDown() const { return upsideDown_; }
 
  private:
@@ -35,7 +41,11 @@ class OrientationTracker {
 class Orientation {
  public:
   // Wire must already run on the I2C pins. With a fixed `rotation` setting the sensor is not started.
-  void begin(const Settings &settings);
+  void begin(Settings::Rotation rotation) { setRotation(rotation); }
+
+  // Changes the setting while running, at once. A change to `auto` starts the sensor if needed and keeps the rotation
+  // shown until the first position is seen.
+  void setRotation(Settings::Rotation rotation);
 
   // Call from the main loop. Returns true when the rotation changed.
   bool poll();
@@ -43,6 +53,8 @@ class Orientation {
   bool upsideDown() const { return fixed_ ? fixedUpsideDown_ : tracker_.upsideDown(); }
 
  private:
+  bool startSensor();
+
   bool fixed_ = false;
   bool fixedUpsideDown_ = false;
   bool sensorReady_ = false;

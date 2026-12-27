@@ -1029,6 +1029,72 @@ void test_changed_thresholds_keep_an_ignore() {
   assertText("", remind(reminder, h, 125));
 }
 
+// Scenario: reminders switched off while one is shown
+void test_switching_reminders_off_and_on() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 120, 220);
+  assertText("High for 2 h", remind(reminder, h, 120));
+  reminder.setLimits(false, 120, 30);
+  TEST_ASSERT_FALSE(reminder.isShown());
+  TEST_ASSERT_TRUE(reminder.takeSound() == display::ReminderSound::None);
+  assertText("", remind(reminder, h, 122));
+  TEST_ASSERT_TRUE(reminder.takeSound() == display::ReminderSound::None);
+  reminder.setLimits(true, 120, 30);
+  assertText("High for 2 h", remind(reminder, h, 123));
+  TEST_ASSERT_TRUE(reminder.takeSound() == display::ReminderSound::High);
+}
+
+void test_changed_limits_apply_and_keep_an_ignore() {
+  display::Reminder reminder = newReminder();
+  GlucoseHistory h;
+  addRun(h, 0, 120, 220);
+  assertText("High for 2 h", remind(reminder, h, 120));
+  reminder.setLimits(true, 125, 30);
+  assertText("", remind(reminder, h, 120));
+  reminder.setLimits(true, 60, 30);
+  assertText("High for 2 h", remind(reminder, h, 120));
+  reminder.ignore();
+  reminder.setLimits(true, 30, 30);
+  assertText("", remind(reminder, h, 120));
+}
+
+void test_changed_idle_timeout_starts_the_count_again() {
+  constexpr uint32_t HOUR = 60 * 60 * 1000;
+  display::IdleTimer idle;
+  idle.begin(6, 0);
+  TEST_ASSERT_EQUAL(1, idle.update(5 * HOUR, display::DayPart::Day, 1));
+  idle.setHours(2);
+  TEST_ASSERT_EQUAL(1, idle.update(7 * HOUR - 1, display::DayPart::Day, 1));
+  TEST_ASSERT_EQUAL(display::BRIGHTNESS_OFF, idle.update(7 * HOUR, display::DayPart::Day, 1));
+
+  idle.begin(1, 0);
+  idle.setHours(0);
+  TEST_ASSERT_EQUAL(1, idle.update(9 * HOUR, display::DayPart::Day, 1));
+}
+
+void test_menu_values() {
+  using Item = ConfigMenu::Item;
+  auto text = [](Item item, int value, GlucoseUnit unit = GlucoseUnit::MgDl) {
+    const display::MenuValue v = display::menuValue(item, static_cast<int16_t>(value), unit);
+    return v.value + "|" + v.unit;
+  };
+  assertText("180|", text(Item::High, 180));
+  assertText("10,0|", text(Item::High, 100, GlucoseUnit::MmolL));
+  assertText("On|", text(Item::RemindersOn, 1));
+  assertText("Off|", text(Item::RemindersOn, 0));
+  assertText("120|min", text(Item::HighReminder, 120));
+  assertText("Off|", text(Item::LowReminder, 0));
+  assertText("6|h", text(Item::IdleOff, 6));
+  assertText("Off|", text(Item::IdleOff, 0));
+  assertText("22:00|", text(Item::NightStart, 22 * 60));
+  assertText("07:15|", text(Item::NightEnd, 7 * 60 + 15));
+  assertText("Medium|", text(Item::Brightness, static_cast<int>(Settings::Brightness::Medium)));
+  assertText("Auto|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Auto)));
+  assertText("0|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Upright)));
+  assertText("180|", text(Item::Rotation, static_cast<int>(Settings::Rotation::UpsideDown)));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_low_value_is_in_the_low_band);
@@ -1099,5 +1165,9 @@ int main() {
   RUN_TEST(test_changed_thresholds_apply_to_reminders);
   RUN_TEST(test_changed_thresholds_drop_a_start_older_than_the_history);
   RUN_TEST(test_changed_thresholds_keep_an_ignore);
+  RUN_TEST(test_switching_reminders_off_and_on);
+  RUN_TEST(test_changed_limits_apply_and_keep_an_ignore);
+  RUN_TEST(test_changed_idle_timeout_starts_the_count_again);
+  RUN_TEST(test_menu_values);
   return UNITY_END();
 }

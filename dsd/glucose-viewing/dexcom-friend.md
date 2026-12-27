@@ -177,18 +177,24 @@ below describes the target state.
     - **Verified by:** `AC-19`
 
 - **FR-18 - MUST:** Touching the glucose screen with two fingers opens a configuration menu in which the owner can
-  change the four thresholds of `FR-5`. The menu lists them; tapping one opens an editor with minus and plus buttons
-  that keep the thresholds in order and within Dexcom's range. A change applies only when it is saved, and then at
-  once, without a restart. The menu closes by its close button or after 60 s without a touch, which drops an unsaved
-  change. While the display is off, two fingers only turn it on, like a tap.
-    - **Source:** ISSUE-20; owner decisions, 2026-12-26 (list with an editor per threshold); ASSUMPTION: the 60 s
-      timeout, proposed by Claude
-    - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/display/display.sdd, SpecDD /src/src.sdd
-    - **Verified by:** `AC-20`
+  change these settings, in four groups: the thresholds of `FR-5`; the reminder limits of `FR-16` and a switch for all
+  reminders; the starting brightness (`FR-7`) and the rotation (`FR-14`); the night hours and the idle timeout
+  (`FR-13`). Tapping a setting opens an editor with minus and plus buttons, or a page with its choices, that allow only
+  valid values. A change applies only when it is saved, and then at once, without a restart. The menu closes by its
+  close button or after 60 s without a touch, which drops an unsaved change. While the display is off, two fingers only
+  turn it on, like a tap.
+    - **Source:** ISSUE-20; ISSUE-22; owner decisions, 2026-12-26 (list with an editor per threshold) and 2026-12-27
+      (groups, a reminder switch that keeps the limits, the unit stays in the settings file); ASSUMPTION: the 60 s
+      timeout and the step sizes, proposed by Claude
+    - **Realized by:** SpecDD /src/menu/menu.sdd, SpecDD /src/display/display.sdd,
+      SpecDD /src/orientation/orientation.sdd, SpecDD /src/src.sdd
+    - **Verified by:** `AC-20`, `AC-22`
 
-- **FR-19 - MUST:** Thresholds saved in the menu survive a restart and override those in the settings file until the
-  owner resets them in the menu, after a confirmation, or changes the thresholds or the unit in the settings file.
-    - **Source:** ISSUE-20; owner decisions, 2026-12-26 (reset asks to confirm, a newer edit of the file wins)
+- **FR-19 - MUST:** Settings saved in the menu survive a restart and override those in the settings file until the
+  owner resets all of them in the menu, after a confirmation, or changes a setting of the same group in the settings
+  file. A change of the unit in the file does this for the thresholds.
+    - **Source:** ISSUE-20; ISSUE-22; owner decisions, 2026-12-26 (reset asks to confirm, a newer edit of the file wins)
+      and 2026-12-27 (one reset for all groups)
     - **Realized by:** SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd, SpecDD /src/src.sdd
     - **Verified by:** `AC-21`
 
@@ -215,7 +221,7 @@ Dexcom Share  <--HTTPS-->  dexcom  --reading or error-->  main loop  -->  displa
 - **glucose:** defines a reading, its trend, units and age. It depends on no other part.
 - **dexcom:** logs in, fetches readings and reports failures.
 - **wifi:** keeps the network connection up and reports its state.
-- **settings:** reads the configuration file from the microSD card, reports problems with it, and stores thresholds
+- **settings:** reads the configuration file from the microSD card, reports problems with it, and stores settings
   changed on the device.
 - **menu:** decides what the configuration menu shows and what a touch in it does. The display draws it; main stores
   the changes.
@@ -270,14 +276,14 @@ over NTP (`DEC-7`).
       board. Touch needs a separate library (`DEC-8`).
     - **Source:** current configuration in `platformio.ini`
 - **DEC-6 - Keep settings on a microSD card**
-    - **Decision:** All settings, including passwords, are kept on the microSD card in the device. Thresholds changed on
-      the device are the only exception (`DEC-19`).
+    - **Decision:** All settings, including passwords, are kept on the microSD card in the device. The settings changed
+      in the on-device menu (`FR-18`) are the only exception (`DEC-19`).
     - **Alternatives:** The chip's internal non-volatile storage needs no card, but can only be edited through the
       device. A split keeps passwords inside and everything else on the card.
     - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
       card can read the Wi-Fi and Dexcom passwords, which are stored unencrypted.
     - **Format:** a read-only `key=value` text file, `/dexcom-friend.cfg`, edited on a computer. Details are in SpecDD /src/settings/settings.sdd.
-    - **Source:** owner decision, 2026-12-25; ISSUE-20 (thresholds)
+    - **Source:** owner decision, 2026-12-25; ISSUE-20 and ISSUE-22 (settings changed on the device)
 - **DEC-7 - Get the time over NTP from `pool.ntp.org`**
     - **Context:** A reading's age is the current time minus the reading's timestamp. The ESP32 has no battery-backed
       clock, so it must get the time after every power-up.
@@ -403,8 +409,9 @@ over NTP (`DEC-7`).
       not need.
     - **Consequences:** The device behaves like an alarm for long highs and lows, but `CON-1` still holds: it depends
       on Wi-Fi and an unofficial interface, so the Dexcom app's alarms stay necessary. A long high at night beeps
-      until answered. There is no separate mute: a limit of 0 turns off both the text and the beep.
-    - **Source:** owner decisions, 2026-12-26; ISSUE-11; frequencies and length proposed by Claude and checked by
+      until answered. There is no separate mute: a limit of 0, or the reminder switch in the menu (`FR-18`), turns off
+      both the text and the beep.
+    - **Source:** owner decisions, 2026-12-26 and 2026-12-27 (a switch instead of a mute); ISSUE-11; frequencies and length proposed by Claude and checked by
       the owner on the board, 2026-12-26
 
 - **DEC-17 - Answer reminders with two buttons in the graph half**
@@ -427,17 +434,28 @@ over NTP (`DEC-7`).
     - **Source:** ISSUE-20; test on the board, 2026-12-26 (seen in 7 of 7 two-finger touches and in none of 3
       one-finger taps)
 
-- **DEC-19 - Keep thresholds changed on the device in the chip's non-volatile storage**
+- **DEC-19 - Keep settings changed on the device in the chip's non-volatile storage**
     - **Context:** `FR-19`. The settings file stays read-only, so that a fault cannot damage the file with the
       passwords.
-    - **Decision:** Saved thresholds are written to NVS as one record with a format version, the unit and the
-      thresholds the file gave at that time. If the file's unit or thresholds differ from that record at startup, the
-      file was edited later: it wins and the record is cleared.
-    - **Alternatives:** Writing the changes back to the file; saved thresholds that win until a reset, after which an
-      edit of the file would seem to have no effect.
-    - **Consequences:** Editing one threshold in the file drops all four saved ones. Other edits of the file keep them.
-      No password is stored in the chip by this. Later menu settings can get records of their own.
-    - **Source:** ISSUE-20; owner decision, 2026-12-26 (a newer edit of the file wins)
+    - **Decision:** Each group of the menu (`FR-18`) is written to NVS as one record with a format version and the
+      values the file gave for that group at that time; the record of the thresholds also has the unit. If the file's
+      values differ from that record at startup, the file was edited later: it wins and the group's record is cleared.
+    - **Alternatives:** Writing the changes back to the file; saved settings that win until a reset, after which an
+      edit of the file would seem to have no effect; one record for all settings, which any edit of the file would drop;
+      one record per setting, which could combine thresholds or night hours into an invalid set.
+    - **Consequences:** Editing one setting in the file drops the saved ones of its group, for example all four
+      thresholds. The other groups are kept. No password is stored in the chip by this.
+    - **Source:** ISSUE-20; ISSUE-22; owner decision, 2026-12-26 (a newer edit of the file wins); ASSUMPTION: one record
+      per group, proposed by Claude
+
+- **DEC-20 - Keep the unit, the region, the time zone and all credentials out of the menu**
+    - **Context:** ISSUE-22 extends the menu to the settings beyond the thresholds.
+    - **Decision:** These stay in the settings file only.
+    - **Alternatives:** Changing the unit on the device, which would have to convert and round the thresholds or replace
+      them by defaults.
+    - **Consequences:** Changing them needs a computer and a restart. They are rarely changed after setup, text is
+      impractical to enter on the 1.8" screen, and passwords must not be stored in the chip.
+    - **Source:** ISSUE-22; owner decision, 2026-12-27 (unit)
 
 ## SpecDD Realization
 
@@ -446,7 +464,7 @@ over NTP (`DEC-7`).
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.
 - `SpecDD /src/wifi/wifi.sdd`: network choice, connection and reconnection.
-- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card and thresholds stored on the device.
+- `SpecDD /src/settings/settings.sdd`: the settings file on the microSD card and settings stored on the device.
 - `SpecDD /src/menu/menu.sdd`: pages and buttons of the configuration menu.
 - `SpecDD /src/timezone/timezone.sdd`: POSIX TZ strings and the UTC offset they give.
 - `SpecDD /src/display/display.sdd`: glucose screen, status messages and touch.
@@ -499,7 +517,11 @@ over NTP (`DEC-7`).
   changes the value's colour and the graph's line as soon as the menu is closed. Cancelling, or leaving the menu
   untouched for 60 s, changes nothing. Ordinary taps and swipes never open the menu.
 - **AC-21:** A saved threshold is still in effect after a power cycle. After `Reset` and its confirmation, or after a
-  threshold is edited in the settings file and the device restarted, the values of the file are in effect.
+  threshold is edited in the settings file and the device restarted, the values of the file are in effect. With a
+  threshold and a night time saved, editing `night_start` in the file and restarting keeps the saved threshold.
+- **AC-22:** While the reminder of `AC-18` is shown and beeping, switching reminders off in the menu ends the reminder
+  and the beeps, and switching them on again brings it back with the same limit. Saving another rotation turns the
+  picture at once, and saving another brightness changes the screen at once.
 
 ## Risks
 
