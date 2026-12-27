@@ -1,8 +1,8 @@
 Spec: Configuration Menu
 
 Purpose:
-  The logic of the on-device menu in which the owner changes glucose thresholds: its pages, what each touch does and
-    when it closes. It neither draws nor stores anything itself.
+  The logic of the on-device menu in which the owner changes settings: its pages, what each touch does and when it
+    closes. It neither draws nor stores anything itself.
 
 Owns:
   ./menu.h
@@ -14,20 +14,35 @@ References:
   ../settings/settings.sdd
 
 Must:
-  The menu opens on the list page. It lists the active thresholds from the highest to the lowest, named `Very high`,
-    `High`, `Low` and `Very low`, with the buttons `Reset` and `Close` below them.
-  Tapping a threshold opens its editor, which shows its name, its value and the buttons `-`, `+`, `Cancel` and `Save`.
-  `-` and `+` change the value by one step: `1` mg/dL or `0,1` mmol/L.
+  The menu opens on the top page. It lists the groups `Thresholds`, `Reminders`, `Display` and `Night & idle`, with the
+    buttons `Reset` and `Close` below them.
+  Tapping a group opens its page, which lists the group's settings with their active values and a `Back` button to the
+    top page.
+  `Thresholds` lists the four thresholds from the highest to the lowest, named `Very high`, `High`, `Low` and
+    `Very low`.
+  `Reminders` lists `Reminders`, the switch for all reminders, `High after` and `Low after`, the two limits.
+  `Display` lists `Brightness`, the starting level, and `Rotation`.
+  `Night & idle` lists `Night from`, `Night until` and `Off after`, the idle timeout.
+  Tapping a threshold, a limit, a night time or the idle timeout opens its editor, which shows its name, its value and
+    the buttons `-`, `+`, `Cancel` and `Save`.
+  Tapping the reminder switch, the brightness or the rotation opens a page with one button per choice and `Cancel`.
+    Tapping a choice saves it.
+  `-` and `+` change a threshold by `1` mg/dL or `0,1` mmol/L, a reminder limit by `5` minutes, a night time by `15`
+    minutes and the idle timeout by `1` hour. A limit or night time between two steps, as the settings file may give
+    it, moves to the next step.
   A button is pressed by a touch that starts and ends on it, and acts when the finger lifts.
   Holding `-` or `+` for 0.5 s starts repeating: 10 steps per second until the finger lifts or leaves the button. The
     lift then adds no further step.
-  The value stops one step short of the neighbouring thresholds and at the ends of the allowed range from @Settings, so
-    the four thresholds are always valid and increasing.
-  `Save` reports the changed thresholds to be stored and returns to the list. `Cancel` returns to the list and drops
-    the change. `Save` without a change does the same as `Cancel`.
-  When storing fails, the page that asked for it stays open and says so, and the active thresholds are unchanged.
-  `Reset` opens a confirmation page with the four values from the settings file and the buttons `Cancel` and `Reset`.
-    Only its `Reset` reports that the stored thresholds are to be cleared; both buttons return to the list.
+  A threshold stops one step short of the neighbouring thresholds and at the ends of the allowed range from @Settings,
+    so the four thresholds are always valid and increasing. Reminder limits and the idle timeout stop at the ends of
+    their range.
+  A night time continues across midnight and skips the value of the other night time, so the two always differ.
+  `Save` reports the changed group to be stored and returns to the group's page. `Cancel` returns to that page and drops
+    the change. Saving an unchanged value or choice does the same as `Cancel`.
+  When storing fails, the page that asked for it stays open and says so, and the active settings are unchanged.
+  `Reset` opens a confirmation page that names the groups whose active settings differ from the settings file, with the
+    buttons `Cancel` and `Reset`. Only its `Reset` reports that all stored settings are to be cleared; both buttons
+    return to the top page.
   `Close` closes the menu. After 60 s without a touch the menu closes from any page and drops an unsaved change.
   A touch beside the buttons, a swipe and a touch with two fingers do nothing in the menu, other than starting the 60 s
     again.
@@ -45,21 +60,23 @@ Exposes:
 Tasks:
   [x] #1 Implement the pages, the buttons with repeating, and the timeout.
   [x] #2 Check on the board that rows and buttons are easy to hit and that repeating is easy to control.
+  [x] #3 Group the settings and add reminders, brightness, rotation, night hours and the idle timeout.
+  [x] #4 Check on the board that the group pages, the choices and the time editor are easy to read and use.
 
 Done when:
-  The pages, value limits, repeating, saving, reset and the timeout are covered by native tests that pass with
+  The pages, value limits, repeating, choices, saving, reset and the timeout are covered by native tests that pass with
     `pio test -e native`.
 
 Scenario: change a threshold
   Given the unit is mg/dL and `high` is `180`
-  When the person taps `High`, taps `+` twice and taps `Save`
+  When the person opens `Thresholds`, taps `High`, taps `+` twice and taps `Save`
   Then thresholds with `high` at `182` are reported to be stored
-  And the list is shown
+  And the `Thresholds` page is shown
 
 Scenario: cancel a change
   Given the editor shows `high` changed from `180` to `190`
   When the person taps `Cancel`
-  Then the list shows `180` and nothing is reported to be stored
+  Then the `Thresholds` page shows `180` and nothing is reported to be stored
 
 Scenario: value stops at its neighbour
   Given `low` is `70` and `urgent_low` is `54`
@@ -72,11 +89,26 @@ Scenario: hold to repeat
   Then the value is about `190`
   And lifting the finger does not change it further
 
+Scenario: switch reminders off
+  Given reminders are on with limits of `120` and `30` minutes
+  When the person opens `Reminders`, taps `Reminders` and taps `Off`
+  Then reminders switched off with the same limits are reported to be stored
+
+Scenario: value between two steps
+  Given `high_reminder_minutes` is `37`
+  When the person taps `+` in the editor of `High after`
+  Then the value is `40`
+
+Scenario: night times differ
+  Given `night_start` is `22:00` and `night_end` is `22:30`
+  When the person taps `+` twice in the editor of `Night from`
+  Then the value is `22:45`
+
 Scenario: reset needs confirmation
-  Given stored thresholds are in effect
-  When the person taps `Reset` in the list
-  Then the values from the settings file are shown and nothing has changed yet
-  And only after `Reset` is tapped again are the stored thresholds reported to be cleared
+  Given stored thresholds and night hours are in effect
+  When the person taps `Reset` on the top page
+  Then `Thresholds` and `Night & idle` are named and nothing has changed yet
+  And only after `Reset` is tapped again are the stored settings reported to be cleared
 
 Scenario: menu left open
   Given the editor shows an unsaved change

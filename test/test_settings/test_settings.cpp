@@ -376,61 +376,140 @@ void test_numbered_wifi_key_set_twice() {
 
 namespace {
 
-const Settings::Thresholds FILE_THRESHOLDS = {54, 70, 180, 250};
-const Settings::Thresholds SAVED = {55, 72, 200, 260};
+using Group = Settings::Group;
 
-void assertRejected(const std::vector<uint8_t> &record, GlucoseUnit unit = GlucoseUnit::MgDl,
-                    const Settings::Thresholds &file = FILE_THRESHOLDS) {
-  Settings::Thresholds t = file;
-  TEST_ASSERT_FALSE(Settings::decodeStoredThresholds(record, unit, file, t));
-  TEST_ASSERT_EQUAL(file.high, t.high);  // untouched
+Settings::Adjustable withThresholds(const Settings::Thresholds &thresholds) {
+  Settings s;
+  s.thresholds = thresholds;
+  return s.adjustable();
+}
+
+const Settings::Adjustable FILE_VALUES = Settings().adjustable();  // the defaults, in mg/dL
+
+// Every setting differs from the file's.
+Settings::Adjustable savedValues() {
+  return {{55, 72, 200, 260}, false, 95, 0, Settings::Brightness::High, Settings::Rotation::UpsideDown, 0, 1439, 99};
+}
+
+std::vector<uint8_t> encode(Group group, const Settings::Adjustable &values, GlucoseUnit unit = GlucoseUnit::MgDl) {
+  return Settings::encodeStored(group, unit, values, FILE_VALUES);
+}
+
+void assertRejected(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit = GlucoseUnit::MgDl,
+                    const Settings::Adjustable &file = FILE_VALUES) {
+  Settings::Adjustable values = file;
+  TEST_ASSERT_FALSE(Settings::decodeStored(group, record, unit, file, values));
+  for (Group g : Settings::GROUPS) {
+    TEST_ASSERT_TRUE(Settings::sameGroup(g, file, values));  // untouched
+  }
 }
 
 }  // namespace
 
 // Scenario: stored thresholds override the file
-void test_stored_thresholds_override_the_same_file() {
-  const auto record = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
-  Settings::Thresholds t = FILE_THRESHOLDS;
-  // As at startup: the result replaces the file's thresholds in place.
-  TEST_ASSERT_TRUE(Settings::decodeStoredThresholds(record, GlucoseUnit::MgDl, t, t));
-  TEST_ASSERT_EQUAL(55, t.urgentLow);
-  TEST_ASSERT_EQUAL(72, t.low);
-  TEST_ASSERT_EQUAL(200, t.high);
-  TEST_ASSERT_EQUAL(260, t.veryHigh);
+void test_a_stored_group_overrides_the_same_file_and_only_itself() {
+  for (Group group : Settings::GROUPS) {
+    Settings::Adjustable values = FILE_VALUES;
+    // As at startup: the result replaces the file's values in place.
+    TEST_ASSERT_TRUE(
+        Settings::decodeStored(group, encode(group, savedValues()), GlucoseUnit::MgDl, values, values));
+    for (Group g : Settings::GROUPS) {
+      TEST_ASSERT_TRUE(Settings::sameGroup(g, g == group ? savedValues() : FILE_VALUES, values));
+    }
+  }
+}
+
+// Records stored by the firmware that only knew thresholds.
+void test_the_threshold_record_keeps_its_format() {
+  const std::vector<uint8_t> expected = {1, 0, 55, 0, 72, 0, 200, 0, 4, 1, 54, 0, 70, 0, 180, 0, 250, 0};
+  TEST_ASSERT_TRUE(expected == encode(Group::Thresholds, savedValues()));
 }
 
 // Scenario: newer file edit wins
 void test_a_file_with_any_other_threshold_wins() {
-  const auto record = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
-  assertRejected(record, GlucoseUnit::MgDl, {53, 70, 180, 250});
-  assertRejected(record, GlucoseUnit::MgDl, {54, 71, 180, 250});
-  assertRejected(record, GlucoseUnit::MgDl, {54, 70, 170, 250});
-  assertRejected(record, GlucoseUnit::MgDl, {54, 70, 180, 251});
+  const auto record = encode(Group::Thresholds, savedValues());
+  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({53, 70, 180, 250}));
+  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({54, 71, 180, 250}));
+  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({54, 70, 170, 250}));
+  assertRejected(Group::Thresholds, record, GlucoseUnit::MgDl, withThresholds({54, 70, 180, 251}));
+}
+
+// Scenario: newer file edit wins for its group only, and unrelated file edit
+void test_a_file_edit_drops_only_its_own_group() {
+  Settings::Adjustable file = FILE_VALUES;
+  file.nightStartMinute = 21 * 60;
+  assertRejected(Group::NightIdle, encode(Group::NightIdle, savedValues()), GlucoseUnit::MgDl, file);
+  for (Group group : {Group::Thresholds, Group::Reminders, Group::Display}) {
+    Settings::Adjustable values = file;
+    TEST_ASSERT_TRUE(Settings::decodeStored(group, encode(group, savedValues()), GlucoseUnit::MgDl, file, values));
+  }
 }
 
 // Scenario: unit changed
-void test_stored_thresholds_of_another_unit_are_rejected() {
-  const auto record = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
-  assertRejected(record, GlucoseUnit::MmolL, Settings::defaultThresholds(GlucoseUnit::MmolL));
-  assertRejected(record, GlucoseUnit::MmolL);  // even with equal numbers
+void test_a_changed_unit_drops_only_thresholds() {
+  Settings mmol;
+  mmol.thresholds = Settings::defaultThresholds(GlucoseUnit::MmolL);
+  const auto record = encode(Group::Thresholds, savedValues());
+  assertRejected(Group::Thresholds, record, GlucoseUnit::MmolL, mmol.adjustable());
+  assertRejected(Group::Thresholds, record, GlucoseUnit::MmolL);  // even with equal numbers
+  for (Group group : {Group::Reminders, Group::Display, Group::NightIdle}) {
+    Settings::Adjustable values = mmol.adjustable();
+    TEST_ASSERT_TRUE(
+        Settings::decodeStored(group, encode(group, savedValues()), GlucoseUnit::MmolL, values, values));
+  }
 }
 
-void test_damaged_stored_thresholds_are_rejected() {
-  const auto good = Settings::encodeStoredThresholds(GlucoseUnit::MgDl, SAVED, FILE_THRESHOLDS);
-  assertRejected({});
-  auto record = good;
-  record.pop_back();
-  assertRejected(record);
-  record = good;
-  record.push_back(0);
-  assertRejected(record);
-  record = good;
-  ++record[0];  // another format version
-  assertRejected(record);
-  assertRejected(Settings::encodeStoredThresholds(GlucoseUnit::MgDl, {55, 200, 72, 260}, FILE_THRESHOLDS));
-  assertRejected(Settings::encodeStoredThresholds(GlucoseUnit::MgDl, {39, 72, 200, 260}, FILE_THRESHOLDS));
-  assertRejected(Settings::encodeStoredThresholds(GlucoseUnit::MgDl, {55, 72, 200, 401}, FILE_THRESHOLDS));
+void test_damaged_records_are_rejected() {
+  for (Group group : Settings::GROUPS) {
+    const auto good = encode(group, savedValues());
+    assertRejected(group, {});
+    auto record = good;
+    record.pop_back();
+    assertRejected(group, record);
+    record = good;
+    record.push_back(0);
+    assertRejected(group, record);
+    record = good;
+    ++record[0];  // another format version
+    assertRejected(group, record);
+    record = good;
+    record[3] = 0xFF;  // a negative first value
+    assertRejected(group, record);
+  }
+}
+
+void test_invalid_stored_values_are_rejected() {
+  assertRejected(Group::Thresholds, encode(Group::Thresholds, withThresholds({55, 200, 72, 260})));
+  assertRejected(Group::Thresholds, encode(Group::Thresholds, withThresholds({39, 72, 200, 260})));
+  assertRejected(Group::Thresholds, encode(Group::Thresholds, withThresholds({55, 72, 200, 401})));
+  Settings::Adjustable v = savedValues();
+  v.highReminderMinutes = 301;
+  assertRejected(Group::Reminders, encode(Group::Reminders, v));
+  v = savedValues();
+  v.nightEndMinute = v.nightStartMinute;
+  assertRejected(Group::NightIdle, encode(Group::NightIdle, v));
+  v = savedValues();
+  v.nightEndMinute = 1440;
+  assertRejected(Group::NightIdle, encode(Group::NightIdle, v));
+  v = savedValues();
+  v.idleOffHours = 100;
+  assertRejected(Group::NightIdle, encode(Group::NightIdle, v));
+  auto record = encode(Group::Display, savedValues());
+  record[2] = 3;  // no such brightness
+  assertRejected(Group::Display, record);
+  record = encode(Group::Display, savedValues());
+  record[4] = 3;  // no such rotation
+  assertRejected(Group::Display, record);
+}
+
+void test_adjust_sets_every_adjustable_setting() {
+  Settings s;
+  TEST_ASSERT_TRUE(s.remindersOn);
+  s.adjust(savedValues());
+  for (Group group : Settings::GROUPS) {
+    TEST_ASSERT_TRUE(Settings::sameGroup(group, savedValues(), s.adjustable()));
+    TEST_ASSERT_FALSE(Settings::sameGroup(group, FILE_VALUES, s.adjustable()));
+  }
 }
 
 int main() {
@@ -465,9 +544,13 @@ int main() {
   RUN_TEST(test_invalid_numbered_wifi_values);
   RUN_TEST(test_wifi_numbers_outside_2_to_5_are_unknown);
   RUN_TEST(test_numbered_wifi_key_set_twice);
-  RUN_TEST(test_stored_thresholds_override_the_same_file);
+  RUN_TEST(test_a_stored_group_overrides_the_same_file_and_only_itself);
+  RUN_TEST(test_the_threshold_record_keeps_its_format);
   RUN_TEST(test_a_file_with_any_other_threshold_wins);
-  RUN_TEST(test_stored_thresholds_of_another_unit_are_rejected);
-  RUN_TEST(test_damaged_stored_thresholds_are_rejected);
+  RUN_TEST(test_a_file_edit_drops_only_its_own_group);
+  RUN_TEST(test_a_changed_unit_drops_only_thresholds);
+  RUN_TEST(test_damaged_records_are_rejected);
+  RUN_TEST(test_invalid_stored_values_are_rejected);
+  RUN_TEST(test_adjust_sets_every_adjustable_setting);
   return UNITY_END();
 }

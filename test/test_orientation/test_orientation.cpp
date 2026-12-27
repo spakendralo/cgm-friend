@@ -132,6 +132,23 @@ void test_hold_across_millis_wrap() {
   TEST_ASSERT_TRUE(t.update(start + 1500, UPSIDE_DOWN, 0.0f));
 }
 
+// Scenario: back to following the sensor
+void test_restart_takes_the_first_position_at_once() {
+  OrientationTracker t = upright();
+  t.restart(true);
+  TEST_ASSERT_TRUE(t.upsideDown());
+  TEST_ASSERT_TRUE(t.update(100, UPRIGHT, 0.0f));
+  TEST_ASSERT_FALSE(t.upsideDown());
+}
+
+// Scenario: back to following the sensor while lying flat
+void test_restart_while_flat_keeps_the_rotation_shown() {
+  OrientationTracker t = upright();
+  t.restart(true);
+  TEST_ASSERT_FALSE(hold(t, 100, 5000, 0.02f, 0.01f));
+  TEST_ASSERT_TRUE(t.upsideDown());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_starts_upright_before_any_position);
@@ -146,5 +163,7 @@ int main() {
   RUN_TEST(test_threshold);
   RUN_TEST(test_read_failure_restarts_hold);
   RUN_TEST(test_hold_across_millis_wrap);
+  RUN_TEST(test_restart_takes_the_first_position_at_once);
+  RUN_TEST(test_restart_while_flat_keeps_the_rotation_shown);
   return UNITY_END();
 }

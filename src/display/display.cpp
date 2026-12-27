@@ -124,10 +124,14 @@ DayPart dayPart(bool clockSet, int64_t nowMs, const TimeZone *zone, const Glucos
 }
 
 void IdleTimer::begin(uint8_t hours, uint32_t nowMillis) {
-  limitMs_ = static_cast<uint32_t>(hours) * 60 * 60 * 1000;
-  daytimeMs_ = 0;
+  setHours(hours);
   lastMillis_ = nowMillis;
   off_ = false;
+}
+
+void IdleTimer::setHours(uint8_t hours) {
+  limitMs_ = static_cast<uint32_t>(hours) * 60 * 60 * 1000;
+  daytimeMs_ = 0;
 }
 
 size_t IdleTimer::update(uint32_t nowMillis, DayPart part, size_t brightness) {
@@ -194,8 +198,14 @@ void Reminder::begin(const Settings &settings) {
   *this = Reminder();
   unit_ = settings.unit;
   thresholds_ = settings.thresholds;
-  highLimitMs_ = settings.highReminderMinutes * 60000LL;
-  lowLimitMs_ = settings.lowReminderMinutes * 60000LL;
+  setLimits(settings.remindersOn, settings.highReminderMinutes, settings.lowReminderMinutes);
+}
+
+void Reminder::setLimits(bool on, uint16_t highMinutes, uint16_t lowMinutes) {
+  highLimitMs_ = on ? highMinutes * 60000LL : 0;
+  lowLimitMs_ = on ? lowMinutes * 60000LL : 0;
+  shown_ = false;
+  sound_ = ReminderSound::None;
 }
 
 void Reminder::setThresholds(const Settings::Thresholds &thresholds) {
@@ -303,6 +313,37 @@ void Reminder::ignore() {
   if (shown_) {
     answer(Answer::Ignored);
   }
+}
+
+MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit) {
+  using Item = ConfigMenu::Item;
+  switch (item) {
+    case Item::VeryHigh:
+    case Item::High:
+    case Item::Low:
+    case Item::VeryLow: return {formatValue(value, unit), ""};
+    case Item::RemindersOn: return {value != 0 ? "On" : "Off", ""};
+    case Item::HighReminder:
+    case Item::LowReminder: return value == 0 ? MenuValue{"Off", ""} : MenuValue{std::to_string(value), "min"};
+    case Item::IdleOff: return value == 0 ? MenuValue{"Off", ""} : MenuValue{std::to_string(value), "h"};
+    case Item::NightStart:
+    case Item::NightEnd: return {formatClock(value * 60000LL, 0), ""};
+    case Item::Brightness:
+      switch (static_cast<Settings::Brightness>(value)) {
+        case Settings::Brightness::High: return {"High", ""};
+        case Settings::Brightness::Medium: return {"Medium", ""};
+        case Settings::Brightness::Low: break;
+      }
+      return {"Low", ""};
+    case Item::Rotation:
+      switch (static_cast<Settings::Rotation>(value)) {
+        case Settings::Rotation::Auto: return {"Auto", ""};
+        case Settings::Rotation::Upright: return {"0", ""};
+        case Settings::Rotation::UpsideDown: break;
+      }
+      return {"180", ""};
+  }
+  return {};
 }
 
 size_t brightnessStart(Settings::Brightness brightness) {
@@ -473,6 +514,7 @@ ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset 
 #include <Wire.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -555,6 +597,7 @@ constexpr int16_t DOT_INSET = RING_RADIUS + 1;  // keeps every dot and the ring 
 // The configuration menu, around the rows and buttons placed by ConfigMenu.
 constexpr int16_t MENU_TITLE_BASELINE = 38;
 constexpr int16_t MENU_VALUE_BASELINE = 164;
+constexpr int16_t MENU_UNIT_BASELINE = 192;
 constexpr int16_t MENU_MESSAGE_BASELINE = 348;  // between the content and the bottom buttons
 constexpr int16_t MENU_TEXT_X = 28;
 constexpr int16_t MENU_SIGN = 40;               // the size of the minus and plus signs
@@ -569,6 +612,7 @@ constexpr uint16_t COLOR_YELLOW = RGB565(255, 230, 0);
 constexpr uint16_t COLOR_MAGENTA = RGB565(255, 60, 255);
 constexpr uint16_t COLOR_CYAN = RGB565(80, 210, 255);
 constexpr uint16_t COLOR_BUTTON = RGB565(55, 55, 65);
+constexpr uint16_t COLOR_CHOSEN = RGB565(0, 80, 130);  // the active one of several choices
 
 // Dark shades of the band colours, for the graph zones.
 constexpr uint16_t COLOR_ZONE_RED = RGB565(64, 10, 10);
@@ -680,15 +724,15 @@ bool readSecondFinger() {
   return display::hasSecondFinger(registers);
 }
 
-// The colour of the band a threshold borders on the side away from in range.
-uint16_t thresholdColor(ConfigMenu::Threshold threshold) {
-  switch (threshold) {
-    case ConfigMenu::Threshold::VeryHigh: return COLOR_MAGENTA;
-    case ConfigMenu::Threshold::High: return COLOR_YELLOW;
-    case ConfigMenu::Threshold::Low: return COLOR_ORANGE;
-    case ConfigMenu::Threshold::VeryLow: break;
+// A threshold has the colour of the band it borders on the side away from in range; other settings are white.
+uint16_t itemColor(ConfigMenu::Item item) {
+  switch (item) {
+    case ConfigMenu::Item::VeryHigh: return COLOR_MAGENTA;
+    case ConfigMenu::Item::High: return COLOR_YELLOW;
+    case ConfigMenu::Item::Low: return COLOR_ORANGE;
+    case ConfigMenu::Item::VeryLow: return COLOR_RED;
+    default: return COLOR_WHITE;
   }
-  return COLOR_RED;
 }
 
 }  // namespace
@@ -720,29 +764,40 @@ bool GlucoseScreen::begin() {
   return true;
 }
 
-void GlucoseScreen::applySettings(const Settings &settings, const Settings::Thresholds &fileThresholds) {
-  menu_.begin(settings.unit, settings.thresholds, fileThresholds);
+void GlucoseScreen::applySettings(const Settings &settings, const Settings::Adjustable &file) {
+  adjustable_ = settings.adjustable();
+  menu_.begin(settings.unit, adjustable_, file);
   unit_ = settings.unit;
-  thresholds_ = settings.thresholds;
   hasZone_ = settings.hasTimeZone;
   zone_ = settings.timeZone;
-  nightStart_ = settings.nightStartMinute;
-  nightEnd_ = settings.nightEndMinute;
   idle_.begin(settings.idleOffHours, millis());
   reminder_.begin(settings);
   setBrightnessIndex(display::brightnessStart(settings.brightness));
   shownKey_.clear();
 }
 
-void GlucoseScreen::setThresholds(const Settings::Thresholds &thresholds) {
-  thresholds_ = thresholds;
-  reminder_.setThresholds(thresholds);
-  menu_.setThresholds(thresholds);
+void GlucoseScreen::setAdjustable(const Settings::Adjustable &values) {
+  const Settings::Adjustable old = adjustable_;
+  adjustable_ = values;
+  // Only what changed is applied, because each of these starts something again.
+  if (!Settings::sameGroup(Settings::Group::Thresholds, old, values)) {
+    reminder_.setThresholds(values.thresholds);
+  }
+  if (!Settings::sameGroup(Settings::Group::Reminders, old, values)) {
+    reminder_.setLimits(values.remindersOn, values.highReminderMinutes, values.lowReminderMinutes);
+  }
+  if (values.brightness != old.brightness) {
+    setBrightnessIndex(display::brightnessStart(values.brightness));
+  }
+  if (values.idleOffHours != old.idleOffHours) {
+    idle_.setHours(values.idleOffHours);
+  }
+  menu_.setActive(values);
   shownKey_.clear();  // the thresholds are not in the key
   showMenuOrReading();
 }
 
-void GlucoseScreen::thresholdRequestFailed() {
+void GlucoseScreen::menuRequestFailed() {
   menu_.requestFailed();
   showMenuOrReading();
 }
@@ -1037,9 +1092,9 @@ void GlucoseScreen::drawReminderButton(display::ReminderButton button, const std
 }
 
 void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int16_t top, int16_t bottom) {
-  const display::GraphScale scale = display::graphScale(unit_, thresholds_);
-  const std::string highLabel = display::formatValue(thresholds_.high, unit_);
-  const std::string lowLabel = display::formatValue(thresholds_.low, unit_);
+  const display::GraphScale scale = display::graphScale(unit_, adjustable_.thresholds);
+  const std::string highLabel = display::formatValue(adjustable_.thresholds.high, unit_);
+  const std::string lowLabel = display::formatValue(adjustable_.thresholds.low, unit_);
   const int16_t labelWidth = std::max(textWidth(highLabel, FONT_SMALL), textWidth(lowLabel, FONT_SMALL));
   const int16_t left = GRAPH_SIDE;
   const int16_t right = WIDTH - GRAPH_SIDE - labelWidth - GRAPH_LABEL_GAP;
@@ -1055,10 +1110,10 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
     }
     return graphRowFor(threshold, scale, top, bottom);
   };
-  const int16_t yVeryHigh = boundary(thresholds_.veryHigh);
-  const int16_t yHigh = boundary(thresholds_.high);
-  const int16_t yLow = boundary(thresholds_.low);
-  const int16_t yUrgentLow = boundary(thresholds_.urgentLow);
+  const int16_t yVeryHigh = boundary(adjustable_.thresholds.veryHigh);
+  const int16_t yHigh = boundary(adjustable_.thresholds.high);
+  const int16_t yLow = boundary(adjustable_.thresholds.low);
+  const int16_t yUrgentLow = boundary(adjustable_.thresholds.urgentLow);
   auto zone = [&](int16_t from, int16_t to, GlucoseBand band) {
     if (to > from) {
       canvas_->fillRect(left, from, width, to - from, zoneColor(band));
@@ -1079,8 +1134,8 @@ void GlucoseScreen::drawGraph(const GlucoseHistory &history, int64_t nowMs, int1
     canvas_->setCursor(right + GRAPH_LABEL_GAP, y + 7);
     canvas_->print(label.c_str());
   };
-  line(thresholds_.high, highLabel, COLOR_YELLOW);
-  line(thresholds_.low, lowLabel, COLOR_ORANGE);
+  line(adjustable_.thresholds.high, highLabel, COLOR_YELLOW);
+  line(adjustable_.thresholds.low, lowLabel, COLOR_ORANGE);
 
   canvas_->setFont(FONT_SMALL);
   canvas_->setTextColor(COLOR_MUTED);
@@ -1140,78 +1195,113 @@ void GlucoseScreen::drawMenu() {
     return;
   }
   updateClock();
-  const ConfigMenu::Page page = menu_.page();
-  const bool editor = page == ConfigMenu::Page::Editor;
-  const bool confirm = page == ConfigMenu::Page::ConfirmReset;
-  const Settings::Thresholds &listed = confirm ? menu_.fileThresholds() : menu_.active();
+  using Page = ConfigMenu::Page;
+  using Action = ConfigMenu::Action;
+  const Page page = menu_.page();
+  const bool confirm = page == Page::ConfirmReset;
+  const std::vector<ConfigMenu::Button> buttons = menu_.buttons();
+  const std::vector<ConfigMenu::Group> changed =
+      confirm ? menu_.changedGroups() : std::vector<ConfigMenu::Group>();
+  auto activeText = [&](ConfigMenu::Item item) {
+    const display::MenuValue v = display::menuValue(item, ConfigMenu::valueOf(menu_.active(), item), unit_);
+    return v.unit.empty() ? v.value : v.value + " " + v.unit;
+  };
+
   std::string key = "menu|" + std::to_string(static_cast<int>(page)) + (menu_.failed() ? "|failed" : "");
-  if (editor) {
+  if (page == Page::Editor || page == Page::Choices) {
     key += "|" + std::to_string(static_cast<int>(menu_.edited())) + "|" + std::to_string(menu_.editedValue());
-  } else {
-    for (ConfigMenu::Threshold threshold : ConfigMenu::THRESHOLDS) {
-      key += "|" + std::to_string(ConfigMenu::valueOf(listed, threshold));
+  }
+  for (const ConfigMenu::Button &b : buttons) {
+    if (b.action == Action::Edit) {
+      key += "|" + std::to_string(static_cast<int>(b.item)) + "=" + activeText(b.item);
     }
+  }
+  for (ConfigMenu::Group group : changed) {
+    key += "|" + std::to_string(static_cast<int>(group));
   }
   if (key == shownKey_) {
     return;
   }
 
-  // A threshold's name on the left and its value on the right.
-  auto row = [&](ConfigMenu::Threshold threshold, int16_t baseline) {
-    const std::string value = display::formatValue(ConfigMenu::valueOf(listed, threshold), unit_);
-    const int16_t w = textWidth(value, FONT_LARGE);
-    canvas_->setTextColor(thresholdColor(threshold));
-    canvas_->setCursor(MENU_TEXT_X, baseline);
-    canvas_->print(ConfigMenu::name(threshold));
-    canvas_->setCursor(WIDTH - MENU_TEXT_X - w, baseline);
-    canvas_->print(value.c_str());
-  };
-
   canvas_->fillScreen(COLOR_BLACK);
-  if (editor) {
-    drawCentered(ConfigMenu::name(menu_.edited()), FONT_LARGE, MENU_TITLE_BASELINE, thresholdColor(menu_.edited()));
-    drawCentered(display::formatValue(menu_.editedValue(), unit_), FONT_VALUE, MENU_VALUE_BASELINE, COLOR_WHITE);
-  } else {
-    drawCentered(confirm ? "Reset thresholds?" : "Settings", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
-  }
-  if (confirm) {
-    drawCentered("Back to dexcom-friend.cfg:", FONT_MEDIUM, 90, COLOR_MUTED);
-    int16_t baseline = 144;
-    for (ConfigMenu::Threshold threshold : ConfigMenu::THRESHOLDS) {
-      row(threshold, baseline);
-      baseline += 48;
+  switch (page) {
+    case Page::Closed:
+    case Page::Top: drawCentered("Settings", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE); break;
+    case Page::Group:
+      drawCentered(ConfigMenu::name(menu_.group()), FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
+      break;
+    case Page::Editor: {
+      drawCentered(ConfigMenu::name(menu_.edited()), FONT_LARGE, MENU_TITLE_BASELINE, itemColor(menu_.edited()));
+      const display::MenuValue v = display::menuValue(menu_.edited(), menu_.editedValue(), unit_);
+      // The font of large values has no letters, for `Off`.
+      const bool digits = std::isdigit(static_cast<unsigned char>(v.value[0])) != 0;
+      drawCentered(v.value, digits ? FONT_VALUE : FONT_HEADING, MENU_VALUE_BASELINE, COLOR_WHITE);
+      if (!v.unit.empty()) {
+        drawCentered(v.unit, FONT_MEDIUM, MENU_UNIT_BASELINE, COLOR_MUTED);
+      }
+      break;
+    }
+    case Page::Choices:
+      drawCentered(ConfigMenu::name(menu_.edited()), FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
+      break;
+    case Page::ConfirmReset: {
+      drawCentered("Reset settings?", FONT_LARGE, MENU_TITLE_BASELINE, COLOR_WHITE);
+      drawCentered(changed.empty() ? "Nothing changed on the device" : "Back to dexcom-friend.cfg:", FONT_MEDIUM, 90,
+                   COLOR_MUTED);
+      int16_t baseline = 144;
+      for (ConfigMenu::Group group : changed) {
+        drawCentered(ConfigMenu::name(group), FONT_LARGE, baseline, COLOR_WHITE);
+        baseline += 48;
+      }
+      break;
     }
   }
   if (menu_.failed()) {
     drawCentered(confirm ? "Could not reset" : "Could not save", FONT_MEDIUM, MENU_MESSAGE_BASELINE, COLOR_RED);
   }
 
-  for (const ConfigMenu::Button &b : menu_.buttons()) {
-    canvas_->fillRoundRect(b.x, b.y, b.width, b.height, 14, COLOR_BUTTON);
+  for (const ConfigMenu::Button &b : buttons) {
+    const bool chosen = b.action == Action::Choose && b.choice == ConfigMenu::valueOf(menu_.active(), b.item);
+    canvas_->fillRoundRect(b.x, b.y, b.width, b.height, 14, chosen ? COLOR_CHOSEN : COLOR_BUTTON);
     const int16_t centerX = b.x + b.width / 2;
     const int16_t centerY = b.y + b.height / 2;
-    const char *label = "";
+    std::string label;
     switch (b.action) {
-      case ConfigMenu::Action::Edit: row(b.threshold, centerY + 12); break;
-      case ConfigMenu::Action::Minus:
-      case ConfigMenu::Action::Plus: {
+      case Action::Edit: {
+        // The setting's name on the left and its value on the right.
+        const std::string value = activeText(b.item);
+        const int16_t w = textWidth(value, FONT_LARGE);
+        canvas_->setTextColor(itemColor(b.item));
+        canvas_->setCursor(MENU_TEXT_X, centerY + 12);
+        canvas_->print(ConfigMenu::name(b.item));
+        canvas_->setCursor(WIDTH - MENU_TEXT_X - w, centerY + 12);
+        canvas_->print(value.c_str());
+        break;
+      }
+      case Action::Minus:
+      case Action::Plus: {
         const uint16_t color = menu_.canStep(b.action) ? COLOR_WHITE : COLOR_MUTED;
         canvas_->fillRect(centerX - MENU_SIGN / 2, centerY - 3, MENU_SIGN, 6, color);
-        if (b.action == ConfigMenu::Action::Plus) {
+        if (b.action == Action::Plus) {
           canvas_->fillRect(centerX - 3, centerY - MENU_SIGN / 2, 6, MENU_SIGN, color);
         }
         break;
       }
-      case ConfigMenu::Action::Cancel: label = "Cancel"; break;
-      case ConfigMenu::Action::Save: label = "Save"; break;
-      case ConfigMenu::Action::Reset: label = "Reset"; break;
-      case ConfigMenu::Action::Close: label = "Close"; break;
-      case ConfigMenu::Action::None: break;
+      case Action::OpenGroup: label = ConfigMenu::name(b.group); break;
+      case Action::Choose: label = display::menuValue(b.item, b.choice, unit_).value; break;
+      case Action::Back: label = "Back"; break;
+      case Action::Cancel: label = "Cancel"; break;
+      case Action::Save: label = "Save"; break;
+      case Action::Reset: label = "Reset"; break;
+      case Action::Close: label = "Close"; break;
+      case Action::None: break;
     }
-    const int16_t w = textWidth(label, FONT_LARGE);
-    canvas_->setTextColor(COLOR_WHITE);
-    canvas_->setCursor(centerX - w / 2, centerY + 12);
-    canvas_->print(label);
+    if (!label.empty()) {
+      const int16_t w = textWidth(label, FONT_LARGE);
+      canvas_->setTextColor(COLOR_WHITE);
+      canvas_->setCursor(centerX - w / 2, centerY + 12);
+      canvas_->print(label.c_str());
+    }
   }
   present(key);
 }
@@ -1243,8 +1333,8 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   state_ = state;
   hasState_ = true;
   updateClock();
-  dayPart_ = display::dayPart(state.clockSet, state.nowMs, hasZone_ ? &zone_ : nullptr, state.history, nightStart_,
-                              nightEnd_);
+  dayPart_ = display::dayPart(state.clockSet, state.nowMs, hasZone_ ? &zone_ : nullptr, state.history,
+                              adjustable_.nightStartMinute, adjustable_.nightEndMinute);
   const bool graphOnTop = display::graphOnTop(minute_);
   const std::string reminder = reminder_.update(state.clockSet, state.nowMs, state.history);
   // A reminder brings the display back from the idle timeout, but not one turned off by tapping.
@@ -1277,7 +1367,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     } else {
       const int16_t value = display::valueInUnit(state.reading, unit_);
       valueText = display::formatValue(value, unit_);
-      valueColor = bandColor(display::bandFor(value, thresholds_));
+      valueColor = bandColor(display::bandFor(value, adjustable_.thresholds));
       ageText = display::formatAge(age);
       if (state.noNewerReading) {
         note = "Dexcom has no newer reading";

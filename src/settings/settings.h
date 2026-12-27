@@ -24,6 +24,26 @@ struct Settings {
     int16_t veryHigh;
   };
 
+  // The settings the owner can also change on the device, in groups that are stored separately.
+  enum class Group { Thresholds, Reminders, Display, NightIdle };
+  static constexpr Group GROUPS[] = {Group::Thresholds, Group::Reminders, Group::Display, Group::NightIdle};
+
+  // See the fields of the same names below.
+  struct Adjustable {
+    Thresholds thresholds;
+    bool remindersOn;
+    uint16_t highReminderMinutes;
+    uint16_t lowReminderMinutes;
+    Brightness brightness;
+    Rotation rotation;
+    uint16_t nightStartMinute;
+    uint16_t nightEndMinute;
+    uint8_t idleOffHours;
+  };
+
+  static constexpr int REMINDER_MINUTES_MAX = 300;
+  static constexpr int IDLE_OFF_HOURS_MAX = 99;
+
   struct WifiNetwork {
     std::string ssid;
     std::string password;  // empty for an open network
@@ -48,6 +68,8 @@ struct Settings {
   // Daytime hours without a touch before the display turns off; 0 never turns it off.
   uint8_t idleOffHours = 6;
   Rotation rotation = Rotation::Auto;
+  // False turns off all reminders and keeps their limits. Only changed on the device, so there is no key for it.
+  bool remindersOn = true;
   // Minutes above `high` or below `low` before a reminder; 0 never reminds.
   uint16_t highReminderMinutes = 120;
   uint16_t lowReminderMinutes = 30;
@@ -57,14 +79,20 @@ struct Settings {
   // Whether thresholds lie within Dexcom's reporting range and increase from `urgentLow` to `veryHigh`.
   static bool validThresholds(const Thresholds &thresholds, GlucoseUnit unit);
 
-  // The record kept for thresholds changed on the device: a format version, the unit, the thresholds, and those the
-  // settings file gave at that time. Builds on the host, for tests.
-  static std::vector<uint8_t> encodeStoredThresholds(GlucoseUnit unit, const Thresholds &thresholds,
-                                                     const Thresholds &file);
-  // Reads such a record. False when it is damaged, of another version, or does not belong to this unit and these file
-  // thresholds because the file was edited since.
-  static bool decodeStoredThresholds(const std::vector<uint8_t> &record, GlucoseUnit unit, const Thresholds &file,
-                                     Thresholds &thresholds);
+  Adjustable adjustable() const;
+  void adjust(const Adjustable &values);
+
+  // Whether two sets of settings agree in a group.
+  static bool sameGroup(Group group, const Adjustable &a, const Adjustable &b);
+
+  // The record kept for a group changed on the device: a format version, the unit for thresholds, the group's values,
+  // and those the settings file gave at that time. Builds on the host, for tests.
+  static std::vector<uint8_t> encodeStored(Group group, GlucoseUnit unit, const Adjustable &values,
+                                           const Adjustable &file);
+  // Reads such a record into the group's fields of `values`. False, leaving `values` as they are, when it is damaged,
+  // of another version, or does not belong to this unit and these file values because the file was edited since.
+  static bool decodeStored(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit, const Adjustable &file,
+                           Adjustable &values);
 
   // Parses and validates the text of a settings file. Builds on the host, for tests.
   static SettingsResult parse(const std::string &text);
@@ -74,15 +102,16 @@ struct Settings {
   // The IO expander must already have set pin 7 HIGH at least 3 s earlier.
   static SettingsResult load();
 
-  enum class StoredThresholds { None, Applied, Cleared };
+  enum class Stored { None, Applied, Cleared };
 
-  // Replaces the thresholds, which must still be those of a valid settings file, by the ones stored in NVS. Clears
+  // Replaces a group's settings, which must still be those of a valid settings file, by the ones stored in NVS. Clears
   // stored ones that no longer belong to the file.
-  StoredThresholds applyStoredThresholds();
+  Stored applyStored(Group group);
 
-  // Both return whether they succeeded. `file` are the thresholds of the settings file.
-  static bool storeThresholds(GlucoseUnit unit, const Thresholds &thresholds, const Thresholds &file);
-  static bool clearStoredThresholds();
+  // Both return whether they succeeded. `file` are the values of the settings file.
+  static bool store(Group group, GlucoseUnit unit, const Adjustable &values, const Adjustable &file);
+  // Clears all groups.
+  static bool clearStored();
 #endif
 };
 

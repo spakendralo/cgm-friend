@@ -21,11 +21,14 @@ Must:
     every sample for 1.5 s has shown it; a sample with another or no position restarts that time.
   The sensor is read about every 100 ms, without waiting for it, so the main loop is not held up.
   With `rotation` set to `0` or `180` in @Settings, that rotation is used and the sensor is not started.
-  When the sensor does not answer or its setup fails, the rotation stays 0° and the reason is printed to serial once.
+  A `rotation` changed while running applies at once: `0` and `180` fix the picture, and `auto` starts the sensor if it
+    is not running yet. After a change to `auto`, the rotation shown stays until the first position is seen, which is
+    taken at once, as after startup.
+  When the sensor does not answer or its setup fails, the rotation is 0° with `auto` and the reason is printed to serial.
   A failed read keeps the current rotation and restarts the hold time.
   The hold time is measured with `millis()` differences, so a wrap does not disturb it.
-  The choice of rotation from gravity values, the threshold, the hold time and the first position build and run on
-    the host, without sensor code.
+  The choice of rotation from gravity values, the threshold, the hold time and the first position, also after a
+    change to `auto`, build and run on the host, without sensor code.
 
 Must not:
   Draw on the display or change the brightness itself.
@@ -36,12 +39,14 @@ Depends on:
 
 Exposes:
   @Orientation.begin
+  @Orientation.setRotation
   @Orientation.poll
   @OrientationTracker
 
 Tasks:
   [x] #1 Map the sensor's axes to the picture, from the hardware check on the board.
   [x] #2 Choose the rotation from the sensor, with the hold time.
+  [x] #3 Change between `auto`, `0` and `180` while running.
 
 Done when:
   The choice of rotation, the threshold, the hold time and the first position are covered by native tests that pass
@@ -63,6 +68,16 @@ Scenario: lying flat
   Given the rotation is 180°
   When the device is laid flat on its back and left there
   Then the rotation stays 180°
+
+Scenario: back to following the sensor
+  Given `rotation` was changed to `180` while the device stands upright
+  When it is changed to `auto`
+  Then the rotation is 0° with the first sample, without the hold time
+
+Scenario: back to following the sensor while lying flat
+  Given `rotation` is `180` and the device lies flat
+  When it is changed to `auto`
+  Then the rotation stays 180° until the device is stood up
 
 Scenario: no sensor
   Given the sensor does not answer at startup

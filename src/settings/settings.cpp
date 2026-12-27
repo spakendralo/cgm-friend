@@ -46,17 +46,15 @@ constexpr int MGDL_MAX = 400;
 constexpr int MMOL_TENTHS_MIN = 22;
 constexpr int MMOL_TENTHS_MAX = 222;
 
-// The record of stored thresholds: version, unit, then two sets of four little-endian 16-bit values.
+// A record of a stored group: version, unit, then the stored and the file's values as little-endian 16-bit numbers.
 constexpr uint8_t STORED_VERSION = 1;
-constexpr size_t STORED_BYTES = 2 + 2 * 4 * 2;
+constexpr size_t STORED_HEADER_BYTES = 2;
 
 constexpr size_t SSID_MAX = 32;
 constexpr size_t WIFI_PASSWORD_MIN = 8;
 constexpr size_t WIFI_PASSWORD_MAX = 64;
 
-constexpr int IDLE_OFF_HOURS_MAX = 99;
-// Below the 6 hours the reading history holds, so a reminder can be reached from the history alone.
-constexpr int REMINDER_MINUTES_MAX = 300;
+constexpr int MINUTES_PER_DAY = 24 * 60;
 
 bool isBlank(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
@@ -191,7 +189,60 @@ bool parseCount(const std::string &s, int max, T &out) {
   return true;
 }
 
+// The values of a group in the order they are stored. The numbers of the enums are part of the stored format.
+std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustable &a) {
+  auto number = [](auto value) { return static_cast<int16_t>(value); };
+  switch (group) {
+    case Settings::Group::Thresholds:
+      return {a.thresholds.urgentLow, a.thresholds.low, a.thresholds.high, a.thresholds.veryHigh};
+    case Settings::Group::Reminders:
+      return {number(a.remindersOn), number(a.highReminderMinutes), number(a.lowReminderMinutes)};
+    case Settings::Group::Display: return {number(a.brightness), number(a.rotation)};
+    case Settings::Group::NightIdle:
+      return {number(a.nightStartMinute), number(a.nightEndMinute), number(a.idleOffHours)};
+  }
+  return {};
+}
+
+// The reverse of groupValues(), for as many values as it gives. False when they are not valid settings.
+bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, GlucoseUnit unit, Settings::Adjustable &a) {
+  auto within = [&v](size_t i, int max) { return v[i] >= 0 && v[i] <= max; };
+  switch (group) {
+    case Settings::Group::Thresholds:
+      a.thresholds = {v[0], v[1], v[2], v[3]};
+      return Settings::validThresholds(a.thresholds, unit);
+    case Settings::Group::Reminders:
+      if (!within(0, 1) || !within(1, Settings::REMINDER_MINUTES_MAX) || !within(2, Settings::REMINDER_MINUTES_MAX)) {
+        return false;
+      }
+      a.remindersOn = v[0] == 1;
+      a.highReminderMinutes = static_cast<uint16_t>(v[1]);
+      a.lowReminderMinutes = static_cast<uint16_t>(v[2]);
+      return true;
+    case Settings::Group::Display:
+      if (!within(0, static_cast<int>(Settings::Brightness::Low)) ||
+          !within(1, static_cast<int>(Settings::Rotation::UpsideDown))) {
+        return false;
+      }
+      a.brightness = static_cast<Settings::Brightness>(v[0]);
+      a.rotation = static_cast<Settings::Rotation>(v[1]);
+      return true;
+    case Settings::Group::NightIdle:
+      if (!within(0, MINUTES_PER_DAY - 1) || !within(1, MINUTES_PER_DAY - 1) || v[0] == v[1] ||
+          !within(2, Settings::IDLE_OFF_HOURS_MAX)) {
+        return false;
+      }
+      a.nightStartMinute = static_cast<uint16_t>(v[0]);
+      a.nightEndMinute = static_cast<uint16_t>(v[1]);
+      a.idleOffHours = static_cast<uint8_t>(v[2]);
+      return true;
+  }
+  return false;
+}
+
 }  // namespace
+
+constexpr Settings::Group Settings::GROUPS[];
 
 Settings::Thresholds Settings::defaultThresholds(GlucoseUnit unit) {
   if (unit == GlucoseUnit::MmolL) {
@@ -206,11 +257,34 @@ bool Settings::validThresholds(const Thresholds &t, GlucoseUnit unit) {
          t.high < t.veryHigh && t.veryHigh <= (mmol ? MMOL_TENTHS_MAX : MGDL_MAX);
 }
 
-std::vector<uint8_t> Settings::encodeStoredThresholds(GlucoseUnit unit, const Thresholds &thresholds,
-                                                      const Thresholds &file) {
-  std::vector<uint8_t> record = {STORED_VERSION, static_cast<uint8_t>(unit == GlucoseUnit::MmolL ? 1 : 0)};
-  for (const Thresholds &t : {thresholds, file}) {
-    for (int16_t value : {t.urgentLow, t.low, t.high, t.veryHigh}) {
+Settings::Adjustable Settings::adjustable() const {
+  return {thresholds, remindersOn,      highReminderMinutes, lowReminderMinutes, brightness,
+          rotation,   nightStartMinute, nightEndMinute,      idleOffHours};
+}
+
+void Settings::adjust(const Adjustable &values) {
+  thresholds = values.thresholds;
+  remindersOn = values.remindersOn;
+  highReminderMinutes = values.highReminderMinutes;
+  lowReminderMinutes = values.lowReminderMinutes;
+  brightness = values.brightness;
+  rotation = values.rotation;
+  nightStartMinute = values.nightStartMinute;
+  nightEndMinute = values.nightEndMinute;
+  idleOffHours = values.idleOffHours;
+}
+
+bool Settings::sameGroup(Group group, const Adjustable &a, const Adjustable &b) {
+  return groupValues(group, a) == groupValues(group, b);
+}
+
+std::vector<uint8_t> Settings::encodeStored(Group group, GlucoseUnit unit, const Adjustable &values,
+                                            const Adjustable &file) {
+  // Only thresholds depend on the unit; the other groups must survive a change of it.
+  const bool mmolThresholds = group == Group::Thresholds && unit == GlucoseUnit::MmolL;
+  std::vector<uint8_t> record = {STORED_VERSION, static_cast<uint8_t>(mmolThresholds ? 1 : 0)};
+  for (const Adjustable *a : {&values, &file}) {
+    for (int16_t value : groupValues(group, *a)) {
       record.push_back(static_cast<uint8_t>(value & 0xFF));
       record.push_back(static_cast<uint8_t>((value >> 8) & 0xFF));
     }
@@ -218,18 +292,22 @@ std::vector<uint8_t> Settings::encodeStoredThresholds(GlucoseUnit unit, const Th
   return record;
 }
 
-bool Settings::decodeStoredThresholds(const std::vector<uint8_t> &record, GlucoseUnit unit, const Thresholds &file,
-                                      Thresholds &thresholds) {
-  if (record.size() != STORED_BYTES) {
+bool Settings::decodeStored(Group group, const std::vector<uint8_t> &record, GlucoseUnit unit, const Adjustable &file,
+                            Adjustable &values) {
+  const size_t count = groupValues(group, file).size();
+  if (record.size() != STORED_HEADER_BYTES + 2 * count * 2) {
     return false;
   }
-  auto value = [&](size_t i) { return static_cast<int16_t>(record[2 + 2 * i] | record[3 + 2 * i] << 8); };
-  const Thresholds stored = {value(0), value(1), value(2), value(3)};
-  // The version, unit and file thresholds must be the ones a record written now would have.
-  if (record != encodeStoredThresholds(unit, stored, file) || !validThresholds(stored, unit)) {
+  std::vector<int16_t> numbers;
+  for (size_t i = STORED_HEADER_BYTES; i < STORED_HEADER_BYTES + 2 * count; i += 2) {
+    numbers.push_back(static_cast<int16_t>(record[i] | record[i + 1] << 8));
+  }
+  Adjustable stored = values;
+  // The version, unit and file values must be the ones a record written now would have.
+  if (!setGroupValues(group, numbers, unit, stored) || record != encodeStored(group, unit, stored, file)) {
     return false;
   }
-  thresholds = stored;
+  values = stored;
   return true;
 }
 
@@ -471,8 +549,19 @@ constexpr char SETTINGS_PATH[] = "/dexcom-friend.cfg";
 // A real settings file is a few hundred bytes. A larger file is not read into memory.
 constexpr size_t SETTINGS_MAX_BYTES = 8 * 1024;
 
+// Holds only the stored groups, so clearing them clears it.
 constexpr char NVS_NAMESPACE[] = "dexcom-friend";
-constexpr char NVS_THRESHOLDS[] = "thresholds";
+
+// The NVS key of a group's record.
+const char *storedKey(Settings::Group group) {
+  switch (group) {
+    case Settings::Group::Thresholds: return "thresholds";
+    case Settings::Group::Reminders: return "reminders";
+    case Settings::Group::Display: return "display";
+    case Settings::Group::NightIdle: break;
+  }
+  return "night_idle";
+}
 
 SettingsResult withStatus(SettingsStatus status) {
   SettingsResult result;
@@ -506,33 +595,36 @@ SettingsResult Settings::load() {
   return result;
 }
 
-Settings::StoredThresholds Settings::applyStoredThresholds() {
+Settings::Stored Settings::applyStored(Group group) {
   Preferences nvs;
+  const char *key = storedKey(group);
   // Opened for writing, because a namespace that was never written cannot be opened read-only.
-  if (!nvs.begin(NVS_NAMESPACE, false) || !nvs.isKey(NVS_THRESHOLDS)) {
-    return StoredThresholds::None;
+  if (!nvs.begin(NVS_NAMESPACE, false) || !nvs.isKey(key)) {
+    return Stored::None;
   }
-  std::vector<uint8_t> record(nvs.getBytesLength(NVS_THRESHOLDS));
+  std::vector<uint8_t> record(nvs.getBytesLength(key));
   if (!record.empty()) {
-    record.resize(nvs.getBytes(NVS_THRESHOLDS, record.data(), record.size()));
+    record.resize(nvs.getBytes(key, record.data(), record.size()));
   }
-  if (decodeStoredThresholds(record, unit, thresholds, thresholds)) {
-    return StoredThresholds::Applied;
+  Adjustable values = adjustable();
+  if (decodeStored(group, record, unit, values, values)) {
+    adjust(values);
+    return Stored::Applied;
   }
-  nvs.remove(NVS_THRESHOLDS);
-  return StoredThresholds::Cleared;
+  nvs.remove(key);
+  return Stored::Cleared;
 }
 
-bool Settings::storeThresholds(GlucoseUnit unit, const Thresholds &thresholds, const Thresholds &file) {
+bool Settings::store(Group group, GlucoseUnit unit, const Adjustable &values, const Adjustable &file) {
   Preferences nvs;
-  const std::vector<uint8_t> record = encodeStoredThresholds(unit, thresholds, file);
+  const std::vector<uint8_t> record = encodeStored(group, unit, values, file);
   return nvs.begin(NVS_NAMESPACE, false) &&
-         nvs.putBytes(NVS_THRESHOLDS, record.data(), record.size()) == record.size();
+         nvs.putBytes(storedKey(group), record.data(), record.size()) == record.size();
 }
 
-bool Settings::clearStoredThresholds() {
+bool Settings::clearStored() {
   Preferences nvs;
-  return nvs.begin(NVS_NAMESPACE, false) && (!nvs.isKey(NVS_THRESHOLDS) || nvs.remove(NVS_THRESHOLDS));
+  return nvs.begin(NVS_NAMESPACE, false) && nvs.clear();
 }
 
 #endif

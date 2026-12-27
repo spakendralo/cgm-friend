@@ -47,30 +47,36 @@ SensorQMI8658 imu;
 
 }  // namespace
 
-void Orientation::begin(const Settings &settings) {
-  if (settings.rotation != Settings::Rotation::Auto) {
-    fixed_ = true;
-    fixedUpsideDown_ = settings.rotation == Settings::Rotation::UpsideDown;
+void Orientation::setRotation(Settings::Rotation rotation) {
+  const bool shown = upsideDown();
+  fixed_ = rotation != Settings::Rotation::Auto;
+  if (fixed_) {
+    fixedUpsideDown_ = rotation == Settings::Rotation::UpsideDown;
     Serial.printf("Orientation: fixed at %s\n", fixedUpsideDown_ ? "180" : "0");
     return;
   }
+  sensorReady_ = sensorReady_ || startSensor();
+  tracker_.restart(sensorReady_ && shown);
+}
+
+bool Orientation::startSensor() {
   Wire.beginTransmission(QMI8658_L_SLAVE_ADDRESS);
   if (Wire.endTransmission() != 0) {
     Serial.println("Orientation: motion sensor not found, keeping 0");
-    return;
+    return false;
   }
   // Wire already runs on the I2C pins, so they are not passed again.
   if (!imu.begin(Wire, QMI8658_L_SLAVE_ADDRESS) || !imu.configAccel(AccelFullScaleRange::FS_2G, 31.25f) ||
       !imu.enableAccel()) {
     Serial.println("Orientation: motion sensor setup failed, keeping 0");
-    return;
+    return false;
   }
-  sensorReady_ = true;
   Serial.println("Orientation: following the motion sensor");
+  return true;
 }
 
 bool Orientation::poll() {
-  if (!sensorReady_ || millis() - lastReadMs_ < READ_INTERVAL_MS) {
+  if (fixed_ || !sensorReady_ || millis() - lastReadMs_ < READ_INTERVAL_MS) {
     return false;
   }
   lastReadMs_ = millis();

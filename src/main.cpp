@@ -40,7 +40,8 @@ DexcomShareClient dexcomClient;
 bool settingsOk = false;
 Settings dexcomSettings;  // kept until the clock is set and the client starts
 GlucoseUnit unit = GlucoseUnit::MgDl;
-Settings::Thresholds fileThresholds{};  // as the settings file gives them, before stored ones apply
+Settings::Adjustable fileValues{};  // as the settings file gives them, before stored ones apply
+Settings::Rotation rotationSetting = Settings::Rotation::Auto;  // in effect
 bool dexcomStarted = false;
 
 bool expanderWrite(uint8_t reg, uint8_t value) {
@@ -247,21 +248,53 @@ void playReminderSound() {
   }
 }
 
-// Stores or clears the thresholds the owner changed in the menu, then applies them.
-void handleThresholdRequest() {
-  const ConfigMenu::Request request = screen.takeThresholdRequest();
+const char *groupName(Settings::Group group) {
+  switch (group) {
+    case Settings::Group::Thresholds: return "thresholds";
+    case Settings::Group::Reminders: return "reminders";
+    case Settings::Group::Display: return "display settings";
+    case Settings::Group::NightIdle: break;
+  }
+  return "night hours and idle timeout";
+}
+
+// Replaces the file's settings by those changed on the device.
+void applyStoredSettings(Settings &settings) {
+  for (Settings::Group group : Settings::GROUPS) {
+    switch (settings.applyStored(group)) {
+      case Settings::Stored::None: break;
+      case Settings::Stored::Applied:
+        Serial.printf("Settings: using %s stored on the device\n", groupName(group));
+        break;
+      case Settings::Stored::Cleared:
+        Serial.printf("Settings: stored %s cleared, the file changed\n", groupName(group));
+        break;
+    }
+  }
+}
+
+// Stores or clears the settings the owner changed in the menu, then applies them.
+void handleMenuRequest() {
+  const ConfigMenu::Request request = screen.takeMenuRequest();
   if (request.kind == ConfigMenu::Request::Kind::None) {
     return;
   }
   const bool store = request.kind == ConfigMenu::Request::Kind::Store;
-  const bool ok = store ? Settings::storeThresholds(unit, request.thresholds, fileThresholds)
-                        : Settings::clearStoredThresholds();
-  Serial.printf("Settings: %s thresholds %s\n", store ? "storing" : "clearing stored", ok ? "done" : "failed");
-  if (ok) {
-    screen.setThresholds(store ? request.thresholds : fileThresholds);
-  } else {
-    screen.thresholdRequestFailed();
+  const bool ok =
+      store ? Settings::store(request.group, unit, request.values, fileValues) : Settings::clearStored();
+  Serial.printf("Settings: %s %s %s\n", store ? "storing" : "clearing", store ? groupName(request.group) : "all groups",
+                ok ? "done" : "failed");
+  if (!ok) {
+    screen.menuRequestFailed();
+    return;
   }
+  const Settings::Adjustable &values = store ? request.values : fileValues;
+  if (values.rotation != rotationSetting) {
+    rotationSetting = values.rotation;
+    orientation.setRotation(rotationSetting);
+    screen.setRotation(orientation.upsideDown());
+  }
+  screen.setAdjustable(values);
 }
 
 // The Dexcom task runs outside the loop watchdog, so the loop restarts the device if the task stops responding.
@@ -303,22 +336,20 @@ void setup() {
   }
 
   settingsOk = result.status == SettingsStatus::Ok;
+  Settings startSettings;
+  if (settingsOk) {
+    startSettings = result.settings;
+    unit = startSettings.unit;
+    fileValues = startSettings.adjustable();
+    applyStoredSettings(startSettings);
+  }
   // Without valid settings the screen still follows the sensor, so the instructions can be read either way up.
-  orientation.begin(settingsOk ? result.settings : Settings());
+  rotationSetting = startSettings.rotation;
+  orientation.begin(rotationSetting);
   screen.setRotation(orientation.upsideDown());
   sound.begin();
   if (settingsOk) {
-    Settings settings = result.settings;
-    unit = settings.unit;
-    fileThresholds = settings.thresholds;
-    switch (settings.applyStoredThresholds()) {
-      case Settings::StoredThresholds::None: break;
-      case Settings::StoredThresholds::Applied: Serial.println("Settings: using thresholds stored on the device"); break;
-      case Settings::StoredThresholds::Cleared:
-        Serial.println("Settings: file changed, stored thresholds cleared");
-        break;
-    }
-    screen.applySettings(settings, fileThresholds);
+    screen.applySettings(startSettings, fileValues);
     screen.showReading(screenState());
     wifi.begin(result.settings);
     dexcomSettings = result.settings;
@@ -337,7 +368,7 @@ void loop() {
   }
   screen.poll();
   if (settingsOk) {
-    handleThresholdRequest();
+    handleMenuRequest();
     wifi.poll();
     // Certificate checks need the date, so the client starts after the first NTP sync of this startup.
     if (!dexcomStarted && wifi.isTimeSet()) {

@@ -27,6 +27,14 @@ GlucoseBand bandFor(int16_t value, const Settings::Thresholds &thresholds);
 // `123` for mg/dL, `6,8` for mmol/L. Never a unit label.
 std::string formatValue(int16_t value, GlucoseUnit unit);
 
+// The value of a setting as the menu shows it, for example `180`, `Off`, `120 min`, `22:00` or `Auto`. The number and
+// its unit are apart, because the editor draws them in different sizes.
+struct MenuValue {
+  std::string value;
+  std::string unit;  // `min`, `h` or empty
+};
+MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit);
+
 // `just now`, `3 min ago`, `2 h 5 min ago`.
 std::string formatAge(int64_t ageMs);
 
@@ -66,6 +74,9 @@ class IdleTimer {
   // `hours` of 0 never turns the display off.
   void begin(uint8_t hours, uint32_t nowMillis);
 
+  // Changes the timeout and starts the count again.
+  void setHours(uint8_t hours);
+
   // Call regularly with the current part of the day. The time since the last call counts as that part. Returns the
   // brightness index to use, which differs from `brightness` when the timer turns the display off or on.
   size_t update(uint32_t nowMillis, DayPart part, size_t brightness);
@@ -103,6 +114,10 @@ class Reminder {
   // Judges the readings by new thresholds from the next update on. The time out of range is worked out again from the
   // history; a snooze or ignore stays in force.
   void setThresholds(const Settings::Thresholds &thresholds);
+
+  // Applies new limits, in minutes, and the switch for all reminders. A shown reminder and its sound are judged again by
+  // the next update; a snooze or ignore stays in force.
+  void setLimits(bool on, uint16_t highMinutes, uint16_t lowMinutes);
 
   // Call with every screen update. The reminder to show, for example `High for 2 h`, or empty.
   std::string update(bool clockSet, int64_t nowMs, const GlucoseHistory &history);
@@ -319,16 +334,16 @@ class GlucoseScreen {
   // Starts the panel, the PSRAM frame buffer and touch. Wire must already run on the touch I2C pins.
   bool begin();
 
-  // Unit, thresholds, time zone, night hours, the idle timeout, the reminder limits and the starting brightness.
-  // `fileThresholds` are those of the settings file, which the menu's reset brings back.
-  void applySettings(const Settings &settings, const Settings::Thresholds &fileThresholds);
+  // Unit, time zone and the adjustable settings, which `settings` has as they are in effect. `file` are those of the
+  // settings file, to which the menu's reset goes back.
+  void applySettings(const Settings &settings, const Settings::Adjustable &file);
 
-  // What the owner asked for in the menu since the last call. The caller stores or clears the thresholds and answers
-  // with setThresholds() or thresholdRequestFailed().
-  ConfigMenu::Request takeThresholdRequest() { return menu_.takeRequest(); }
-  // Applies new thresholds at once.
-  void setThresholds(const Settings::Thresholds &thresholds);
-  void thresholdRequestFailed();
+  // What the owner asked for in the menu since the last call. The caller stores or clears the settings and answers with
+  // setAdjustable() or menuRequestFailed().
+  ConfigMenu::Request takeMenuRequest() { return menu_.takeRequest(); }
+  // Applies changed settings at once. The rotation is set with setRotation().
+  void setAdjustable(const Settings::Adjustable &values);
+  void menuRequestFailed();
 
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
@@ -382,13 +397,11 @@ class GlucoseScreen {
   size_t brightnessIndex_ = 2;  // low
   GlucoseUnit unit_ = GlucoseUnit::MgDl;
   bool hasZone_ = false;  // a `timezone` from the settings
-  uint16_t nightStart_ = 22 * 60;
-  uint16_t nightEnd_ = 7 * 60;
   display::DayPart dayPart_ = display::DayPart::Unknown;  // as of the last glucose screen
   display::IdleTimer idle_;
   display::Reminder reminder_;
   TimeZone zone_;
-  Settings::Thresholds thresholds_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
+  Settings::Adjustable adjustable_ = Settings().adjustable();  // in effect
   std::string shownKey_;
   bool shownGraphOnTop_ = false;  // the order of the halves in the last glucose screen drawn
   uint32_t minute_ = 0;  // minutes of uptime, counted so that a `millis()` wrap does not disturb it

@@ -16,14 +16,31 @@ constexpr int16_t STEP_HEIGHT = 120;
 constexpr int16_t BOTTOM_TOP = 364;
 constexpr int16_t BOTTOM_HEIGHT = 72;
 
-int16_t &valueRef(Settings::Thresholds &t, ConfigMenu::Threshold threshold) {
-  switch (threshold) {
-    case ConfigMenu::Threshold::VeryHigh: return t.veryHigh;
-    case ConfigMenu::Threshold::High: return t.high;
-    case ConfigMenu::Threshold::Low: return t.low;
-    case ConfigMenu::Threshold::VeryLow: break;
+constexpr int REMINDER_STEP = 5;  // minutes
+constexpr int NIGHT_STEP = 15;
+constexpr int MINUTES_PER_DAY = 24 * 60;
+
+void setValue(Settings::Adjustable &s, ConfigMenu::Item item, int16_t value) {
+  using Item = ConfigMenu::Item;
+  switch (item) {
+    case Item::VeryHigh: s.thresholds.veryHigh = value; break;
+    case Item::High: s.thresholds.high = value; break;
+    case Item::Low: s.thresholds.low = value; break;
+    case Item::VeryLow: s.thresholds.urgentLow = value; break;
+    case Item::RemindersOn: s.remindersOn = value != 0; break;
+    case Item::HighReminder: s.highReminderMinutes = static_cast<uint16_t>(value); break;
+    case Item::LowReminder: s.lowReminderMinutes = static_cast<uint16_t>(value); break;
+    case Item::Brightness: s.brightness = static_cast<Settings::Brightness>(value); break;
+    case Item::Rotation: s.rotation = static_cast<Settings::Rotation>(value); break;
+    case Item::NightStart: s.nightStartMinute = static_cast<uint16_t>(value); break;
+    case Item::NightEnd: s.nightEndMinute = static_cast<uint16_t>(value); break;
+    case Item::IdleOff: s.idleOffHours = static_cast<uint8_t>(value); break;
   }
-  return t.urgentLow;
+}
+
+// The next multiple of `step` above or below a value that is not negative.
+int nextMultiple(int value, int step, bool up) {
+  return up ? (value / step + 1) * step : (value + step - 1) / step * step - step;
 }
 
 ConfigMenu::Button button(ConfigMenu::Action action, int16_t x, int16_t y, int16_t width, int16_t height) {
@@ -40,35 +57,104 @@ bool isStep(ConfigMenu::Action action) {
   return action == ConfigMenu::Action::Minus || action == ConfigMenu::Action::Plus;
 }
 
+// The page a page returns to.
+ConfigMenu::Page parentOf(ConfigMenu::Page page) {
+  const bool ofGroup = page == ConfigMenu::Page::Editor || page == ConfigMenu::Page::Choices;
+  return ofGroup ? ConfigMenu::Page::Group : ConfigMenu::Page::Top;
+}
+
 }  // namespace
 
-constexpr ConfigMenu::Threshold ConfigMenu::THRESHOLDS[];
-
-const char *ConfigMenu::name(Threshold threshold) {
-  switch (threshold) {
-    case Threshold::VeryHigh: return "Very high";
-    case Threshold::High: return "High";
-    case Threshold::Low: return "Low";
-    case Threshold::VeryLow: break;
+const char *ConfigMenu::name(Group group) {
+  switch (group) {
+    case Group::Thresholds: return "Thresholds";
+    case Group::Reminders: return "Reminders";
+    case Group::Display: return "Display";
+    case Group::NightIdle: break;
   }
-  return "Very low";
+  return "Night & idle";
 }
 
-int16_t ConfigMenu::valueOf(const Settings::Thresholds &thresholds, Threshold threshold) {
-  Settings::Thresholds copy = thresholds;
-  return valueRef(copy, threshold);
+const char *ConfigMenu::name(Item item) {
+  switch (item) {
+    case Item::VeryHigh: return "Very high";
+    case Item::High: return "High";
+    case Item::Low: return "Low";
+    case Item::VeryLow: return "Very low";
+    case Item::RemindersOn: return "Reminders";
+    case Item::HighReminder: return "High after";
+    case Item::LowReminder: return "Low after";
+    case Item::Brightness: return "Brightness";
+    case Item::Rotation: return "Rotation";
+    case Item::NightStart: return "Night from";
+    case Item::NightEnd: return "Night until";
+    case Item::IdleOff: break;
+  }
+  return "Off after";
 }
 
-void ConfigMenu::begin(GlucoseUnit unit, const Settings::Thresholds &active, const Settings::Thresholds &file) {
+std::vector<ConfigMenu::Item> ConfigMenu::items(Group group) {
+  switch (group) {
+    case Group::Thresholds: return {Item::VeryHigh, Item::High, Item::Low, Item::VeryLow};
+    case Group::Reminders: return {Item::RemindersOn, Item::HighReminder, Item::LowReminder};
+    case Group::Display: return {Item::Brightness, Item::Rotation};
+    case Group::NightIdle: break;
+  }
+  return {Item::NightStart, Item::NightEnd, Item::IdleOff};
+}
+
+std::vector<int16_t> ConfigMenu::choices(Item item) {
+  auto number = [](auto value) { return static_cast<int16_t>(value); };
+  switch (item) {
+    case Item::RemindersOn: return {1, 0};
+    case Item::Brightness:
+      return {number(Settings::Brightness::High), number(Settings::Brightness::Medium),
+              number(Settings::Brightness::Low)};
+    case Item::Rotation:
+      return {number(Settings::Rotation::Auto), number(Settings::Rotation::Upright),
+              number(Settings::Rotation::UpsideDown)};
+    default: return {};
+  }
+}
+
+int16_t ConfigMenu::valueOf(const Settings::Adjustable &s, Item item) {
+  switch (item) {
+    case Item::VeryHigh: return s.thresholds.veryHigh;
+    case Item::High: return s.thresholds.high;
+    case Item::Low: return s.thresholds.low;
+    case Item::VeryLow: return s.thresholds.urgentLow;
+    case Item::RemindersOn: return s.remindersOn ? 1 : 0;
+    case Item::HighReminder: return static_cast<int16_t>(s.highReminderMinutes);
+    case Item::LowReminder: return static_cast<int16_t>(s.lowReminderMinutes);
+    case Item::Brightness: return static_cast<int16_t>(s.brightness);
+    case Item::Rotation: return static_cast<int16_t>(s.rotation);
+    case Item::NightStart: return static_cast<int16_t>(s.nightStartMinute);
+    case Item::NightEnd: return static_cast<int16_t>(s.nightEndMinute);
+    case Item::IdleOff: break;
+  }
+  return s.idleOffHours;
+}
+
+void ConfigMenu::begin(GlucoseUnit unit, const Settings::Adjustable &active, const Settings::Adjustable &file) {
   *this = ConfigMenu();
   unit_ = unit;
   active_ = active;
   file_ = file;
 }
 
+std::vector<ConfigMenu::Group> ConfigMenu::changedGroups() const {
+  std::vector<Group> changed;
+  for (Group group : Settings::GROUPS) {
+    if (!Settings::sameGroup(group, active_, file_)) {
+      changed.push_back(group);
+    }
+  }
+  return changed;
+}
+
 void ConfigMenu::open(uint32_t nowMillis) {
   lastTouchMs_ = nowMillis;
-  show(Page::List);
+  show(Page::Top);
 }
 
 void ConfigMenu::show(Page page) {
@@ -85,19 +171,34 @@ std::vector<ConfigMenu::Button> ConfigMenu::buttons() const {
     all.push_back(button(left, SIDE, BOTTOM_TOP, HALF_WIDTH, BOTTOM_HEIGHT));
     all.push_back(button(right, RIGHT_X, BOTTOM_TOP, HALF_WIDTH, BOTTOM_HEIGHT));
   };
+  int16_t rowTop = ROW_TOP;
+  auto row = [&](Action action) -> Button & {
+    all.push_back(button(action, SIDE, rowTop, FULL_WIDTH, ROW_HEIGHT));
+    rowTop += ROW_STEP;
+    return all.back();
+  };
   switch (page_) {
     case Page::Closed: break;
-    case Page::List: {
-      int16_t y = ROW_TOP;
-      for (Threshold threshold : THRESHOLDS) {
-        Button row = button(Action::Edit, SIDE, y, FULL_WIDTH, ROW_HEIGHT);
-        row.threshold = threshold;
-        all.push_back(row);
-        y += ROW_STEP;
+    case Page::Top:
+      for (Group group : Settings::GROUPS) {
+        row(Action::OpenGroup).group = group;
       }
       bottom(Action::Reset, Action::Close);
       break;
-    }
+    case Page::Group:
+      for (Item item : items(group_)) {
+        row(Action::Edit).item = item;
+      }
+      all.push_back(button(Action::Back, SIDE, BOTTOM_TOP, FULL_WIDTH, BOTTOM_HEIGHT));
+      break;
+    case Page::Choices:
+      for (int16_t choice : choices(edited_)) {
+        Button &b = row(Action::Choose);
+        b.item = edited_;
+        b.choice = choice;
+      }
+      all.push_back(button(Action::Cancel, SIDE, BOTTOM_TOP, FULL_WIDTH, BOTTOM_HEIGHT));
+      break;
     case Page::Editor:
       all.push_back(button(Action::Minus, SIDE, STEP_TOP, HALF_WIDTH, STEP_HEIGHT));
       all.push_back(button(Action::Plus, RIGHT_X, STEP_TOP, HALF_WIDTH, STEP_HEIGHT));
@@ -112,16 +213,34 @@ bool ConfigMenu::hit(const Button &b, int16_t x, int16_t y) const {
   return b.action != Action::None && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
 }
 
-bool ConfigMenu::canStep(Action action) const {
-  Settings::Thresholds t = active_;
-  valueRef(t, edited_) = static_cast<int16_t>(value_ + (action == Action::Plus ? 1 : -1));
-  return Settings::validThresholds(t, unit_);
-}
-
-void ConfigMenu::step(Action action) {
-  if (canStep(action)) {
-    value_ = static_cast<int16_t>(value_ + (action == Action::Plus ? 1 : -1));
+// The editor's value after one step, or the same value where it has to stop.
+int16_t ConfigMenu::stepped(Action action) const {
+  const bool up = action == Action::Plus;
+  int next = value_ + (up ? 1 : -1);
+  int max = Settings::IDLE_OFF_HOURS_MAX;
+  switch (edited_) {
+    case Item::HighReminder:
+    case Item::LowReminder:
+      next = nextMultiple(value_, REMINDER_STEP, up);
+      max = Settings::REMINDER_MINUTES_MAX;
+      break;
+    case Item::NightStart:
+    case Item::NightEnd: {
+      const int other = edited_ == Item::NightStart ? active_.nightEndMinute : active_.nightStartMinute;
+      next = value_;
+      do {
+        next = (nextMultiple(next, NIGHT_STEP, up) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+      } while (next == other);
+      return static_cast<int16_t>(next);
+    }
+    case Item::IdleOff: break;
+    default: {  // a threshold; settings with choices are not stepped
+      Settings::Adjustable s = active_;
+      setValue(s, edited_, static_cast<int16_t>(next));
+      return Settings::validThresholds(s.thresholds, unit_) ? static_cast<int16_t>(next) : value_;
+    }
   }
+  return next >= 0 && next <= max ? static_cast<int16_t>(next) : value_;
 }
 
 void ConfigMenu::press(uint32_t nowMillis, int16_t x, int16_t y, bool twoFingers) {
@@ -147,7 +266,7 @@ void ConfigMenu::press(uint32_t nowMillis, int16_t x, int16_t y, bool twoFingers
     canRepeat_ = false;
   }
   if (canRepeat_ && static_cast<int32_t>(nowMillis - nextRepeatMs_) >= 0) {
-    step(pressed_.action);
+    value_ = stepped(pressed_.action);
     repeated_ = true;
     nextRepeatMs_ += REPEAT_MS;
     // After a stall, go on at the normal rate instead of catching up in a burst.
@@ -171,26 +290,26 @@ void ConfigMenu::release(uint32_t nowMillis, bool tap) {
 void ConfigMenu::act(const Button &b) {
   switch (b.action) {
     case Action::None: break;
+    case Action::OpenGroup:
+      group_ = b.group;
+      show(Page::Group);
+      break;
     case Action::Edit:
-      show(Page::Editor);
-      edited_ = b.threshold;
+      edited_ = b.item;
       value_ = valueOf(active_, edited_);
+      show(choices(edited_).empty() ? Page::Editor : Page::Choices);
+      break;
+    case Action::Choose:
+      value_ = b.choice;
+      save();
       break;
     case Action::Minus:
-    case Action::Plus: step(b.action); break;
-    case Action::Cancel: show(Page::List); break;
-    case Action::Save:
-      if (value_ == valueOf(active_, edited_)) {
-        show(Page::List);
-        break;
-      }
-      request_.kind = Request::Kind::Store;
-      request_.thresholds = active_;
-      valueRef(request_.thresholds, edited_) = value_;
-      waiting_ = true;
-      break;
+    case Action::Plus: value_ = stepped(b.action); break;
+    case Action::Back:
+    case Action::Cancel: show(parentOf(page_)); break;
+    case Action::Save: save(); break;
     case Action::Reset:
-      if (page_ == Page::List) {
+      if (page_ == Page::Top) {
         show(Page::ConfirmReset);
       } else {
         request_.kind = Request::Kind::Clear;
@@ -199,6 +318,18 @@ void ConfigMenu::act(const Button &b) {
       break;
     case Action::Close: show(Page::Closed); break;
   }
+}
+
+void ConfigMenu::save() {
+  if (value_ == valueOf(active_, edited_)) {
+    show(parentOf(page_));
+    return;
+  }
+  request_.kind = Request::Kind::Store;
+  request_.group = group_;
+  request_.values = active_;
+  setValue(request_.values, edited_, value_);
+  waiting_ = true;
 }
 
 void ConfigMenu::poll(uint32_t nowMillis) {
@@ -213,10 +344,10 @@ ConfigMenu::Request ConfigMenu::takeRequest() {
   return request;
 }
 
-void ConfigMenu::setThresholds(const Settings::Thresholds &active) {
+void ConfigMenu::setActive(const Settings::Adjustable &active) {
   active_ = active;
   if (waiting_) {
-    show(Page::List);
+    show(parentOf(page_));
   }
 }
 

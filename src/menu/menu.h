@@ -11,40 +11,56 @@
 // main loop stores what it reports. Builds on the host.
 class ConfigMenu {
  public:
-  enum class Page { Closed, List, Editor, ConfirmReset };
+  using Group = Settings::Group;
 
-  // In the order of the list, highest first.
-  enum class Threshold { VeryHigh, High, Low, VeryLow };
-  static constexpr Threshold THRESHOLDS[] = {Threshold::VeryHigh, Threshold::High, Threshold::Low, Threshold::VeryLow};
+  // `Top` lists the groups, `Group` the settings of one. Numbers are changed in the editor, others on a page of choices.
+  enum class Page { Closed, Top, Group, Editor, Choices, ConfirmReset };
 
-  enum class Action { None, Edit, Minus, Plus, Cancel, Save, Reset, Close };
+  // A setting. Its value is a number: as in Settings::Adjustable, with enums and the switch as their number.
+  enum class Item {
+    VeryHigh, High, Low, VeryLow,
+    RemindersOn, HighReminder, LowReminder,
+    Brightness, Rotation,
+    NightStart, NightEnd, IdleOff,
+  };
+
+  enum class Action { None, OpenGroup, Edit, Choose, Minus, Plus, Back, Cancel, Save, Reset, Close };
 
   // A list row or button, where it is drawn at no drift offset.
   struct Button {
     Action action = Action::None;
-    Threshold threshold = Threshold::VeryHigh;  // for Edit
+    Group group = Group::Thresholds;  // for OpenGroup
+    Item item = Item::VeryHigh;       // for Edit and Choose
+    int16_t choice = 0;               // for Choose
     int16_t x = 0;
     int16_t y = 0;
     int16_t width = 0;
     int16_t height = 0;
   };
 
-  // What the owner asked for. The caller answers with setThresholds() or requestFailed().
+  // What the owner asked for. The caller answers with setActive() or requestFailed().
   struct Request {
     enum class Kind { None, Store, Clear };
     Kind kind = Kind::None;
-    Settings::Thresholds thresholds{};  // for Store
+    // For Store: the changed group, and all settings with the change made.
+    Group group = Group::Thresholds;
+    Settings::Adjustable values{};
   };
 
   static constexpr uint32_t TIMEOUT_MS = 60 * 1000;
   static constexpr uint32_t REPEAT_DELAY_MS = 500;
   static constexpr uint32_t REPEAT_MS = 100;
 
-  static const char *name(Threshold threshold);
-  static int16_t valueOf(const Settings::Thresholds &thresholds, Threshold threshold);
+  static const char *name(Group group);
+  static const char *name(Item item);
+  // The settings of a group, in the order of its page.
+  static std::vector<Item> items(Group group);
+  // The values to choose from, or none for a setting that is changed in the editor.
+  static std::vector<int16_t> choices(Item item);
+  static int16_t valueOf(const Settings::Adjustable &settings, Item item);
 
-  // `active` are the thresholds in effect, `file` those of the settings file.
-  void begin(GlucoseUnit unit, const Settings::Thresholds &active, const Settings::Thresholds &file);
+  // `active` are the settings in effect, `file` those of the settings file.
+  void begin(GlucoseUnit unit, const Settings::Adjustable &active, const Settings::Adjustable &file);
 
   void open(uint32_t nowMillis);
   bool isOpen() const { return page_ != Page::Closed; }
@@ -59,34 +75,39 @@ class ConfigMenu {
 
   // The request since the last call. The page that asked stays open until it is answered.
   Request takeRequest();
-  // The thresholds now in effect. Returns to the list when that answers a request.
-  void setThresholds(const Settings::Thresholds &active);
+  // The settings now in effect. Leaves the page when that answers its request.
+  void setActive(const Settings::Adjustable &active);
   void requestFailed();
   // The last request of this page failed.
   bool failed() const { return failed_; }
 
-  const Settings::Thresholds &active() const { return active_; }
-  const Settings::Thresholds &fileThresholds() const { return file_; }
+  const Settings::Adjustable &active() const { return active_; }
+  // The groups whose active settings differ from the settings file.
+  std::vector<Group> changedGroups() const;
 
-  // The editor's threshold and its value, which may be unsaved.
-  Threshold edited() const { return edited_; }
+  // The group of the current page.
+  Group group() const { return group_; }
+  // The setting of the editor or the page of choices, and the editor's value, which may be unsaved.
+  Item edited() const { return edited_; }
   int16_t editedValue() const { return value_; }
   // Whether `Minus` or `Plus` can still change the value.
-  bool canStep(Action action) const;
+  bool canStep(Action action) const { return stepped(action) != value_; }
 
   std::vector<Button> buttons() const;
 
  private:
   bool hit(const Button &button, int16_t x, int16_t y) const;
   void show(Page page);
-  void step(Action action);
+  int16_t stepped(Action action) const;
   void act(const Button &button);
+  void save();
 
   GlucoseUnit unit_ = GlucoseUnit::MgDl;
-  Settings::Thresholds active_ = Settings::defaultThresholds(GlucoseUnit::MgDl);
-  Settings::Thresholds file_ = active_;
+  Settings::Adjustable active_ = Settings().adjustable();
+  Settings::Adjustable file_ = active_;
   Page page_ = Page::Closed;
-  Threshold edited_ = Threshold::VeryHigh;
+  Group group_ = Group::Thresholds;
+  Item edited_ = Item::VeryHigh;
   int16_t value_ = 0;
   uint32_t lastTouchMs_ = 0;
 

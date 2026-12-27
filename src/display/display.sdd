@@ -123,11 +123,18 @@ Must:
     other screen, but its content does not swap halves. While it is open, touches only reach the menu.
   Each threshold in the menu is shown in the number format of the chosen unit and in the colour of the band it borders
     on the side away from in range.
+  The other settings in the menu are shown as `On` or `Off`, minutes such as `120 min`, hours such as `6 h`, local times
+    such as `22:00`, `High`, `Medium` or `Low`, and `Auto`, `0` or `180`. A limit or idle timeout of `0` is shown as
+    `Off`. On a page of choices, the active one is highlighted.
   While the menu is open, new readings and reminders do not replace it. Reminder sounds are still reported. When the
     menu closes, the glucose screen is drawn at once with the current state.
-  New thresholds given to @GlucoseScreen.setThresholds apply at once to the band colours, the graph and the reminders.
-    The time out of range is then worked out again from @GlucoseHistory; a snooze or ignore stays in force. The
-    brightness, the graph window and the idle count are unchanged.
+  New settings given to @GlucoseScreen.setAdjustable apply at once, without changing the graph window.
+  New thresholds apply to the band colours, the graph and the reminders. The time out of range is then worked out again
+    from @GlucoseHistory; a snooze or ignore stays in force.
+  New reminder limits and the reminder switch apply to a reminder already shown: it is hidden, and no further sound is
+    due, when it is switched off or its new limit is not reached. A snooze or ignore stays in force.
+  A new starting brightness also becomes the current level. Other changes leave the current level as it is.
+  New night hours and a new idle timeout apply from then on, and a new timeout starts the idle count again.
   Each tap on the glucose screen or a status screen that does not press a reminder button steps to the next brightness level in the cycle: high (255), medium (128), low (32), off.
   A tap or swipe while the display is off turns it on at high and changes nothing else, unless the idle timeout
     turned it off.
@@ -147,13 +154,14 @@ Must:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe, a tap and a two-finger touch apart, the
     window steps, the graph's vertical scale and dot positions in each window, the drift path, the half swap, night
-    hours, the idle timeout, reminders, their buttons and answers, changed thresholds, and turning touch coordinates build and run on the host, without display or touch code.
+    hours, the idle timeout, reminders, their buttons and answers, changed settings, the texts of settings in the menu,
+    and turning touch coordinates build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
   Draw a unit label next to the value.
   Play sounds itself.
-  Store or clear thresholds itself.
+  Store or clear settings itself.
 
 Depends on:
   @ConfigMenu
@@ -170,9 +178,9 @@ Exposes:
   @GlucoseScreen.showStatus
   @GlucoseScreen.setRotation
   @GlucoseScreen.takeReminderSound
-  @GlucoseScreen.takeThresholdRequest
-  @GlucoseScreen.setThresholds
-  @GlucoseScreen.thresholdRequestFailed
+  @GlucoseScreen.takeMenuRequest
+  @GlucoseScreen.setAdjustable
+  @GlucoseScreen.menuRequestFailed
 
 Tasks:
   [x] #1 Lay out the main glucose screen.
@@ -196,12 +204,16 @@ Tasks:
   [x] #19 Open and draw the configuration menu, and apply changed thresholds at once.
   [x] #20 Check on the board that two-finger touches open the menu reliably, and that taps and swipes never do,
     also right after a two-finger touch.
+  [x] #21 Draw the grouped menu, and apply every setting changed in it at once.
+  [x] #22 Check on the board that each setting changed in the menu applies at once and survives a restart, also a
+    rotation changed from a fixed one to `auto`.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe, a tap and a two-finger touch apart, the
     window steps, the graph's vertical scale and dot positions in each window, the drift path, the half swap, night
-    hours, the idle timeout, reminders, their buttons and answers, changed thresholds, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
+    hours, the idle timeout, reminders, their buttons and answers, changed settings, the texts of settings in the menu,
+    and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
 
 Scenario: open the menu
   Given the glucose screen is shown at medium brightness with the 3-hour window
@@ -219,6 +231,17 @@ Scenario: changed threshold applies at once
   When `high` is changed to `200` and the menu is closed
   Then the value is drawn in the in-range colour and the graph's line is at `200`
   And no reminder for high is shown
+
+Scenario: reminders switched off while one is shown
+  Given `High for 2 h` is shown and beeps every minute
+  When reminders are switched off in the menu
+  Then no more sound is due and no reminder is shown when the menu closes
+  And after switching them on again, the reminder is shown
+
+Scenario: changed starting brightness
+  Given the starting brightness is low and the display is at medium
+  When the starting brightness is changed to high
+  Then the display is at high at once
 
 Scenario: reminder while the menu is open
   Given the menu is open
