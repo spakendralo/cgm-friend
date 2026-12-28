@@ -14,11 +14,11 @@ Owns:
 Must:
   Settings include: up to 5 Wi-Fi networks with their passwords, Dexcom username and password, Dexcom region, unit,
     urgent low, low, high and very high thresholds, brightness, time zone, night hours, the idle timeout, the
-    screen rotation, the reminder limits and the reminder volume.
+    screen rotation, the skin, the reminder limits and the reminder volume.
   Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
   The owner changes settings by editing that file on a computer. All settings but the
     Dexcom username, password and region can also be changed on the device, in these groups: the unit with the four thresholds;
-    the reminder limits with a switch for all reminders and the reminder volume; brightness and rotation; night hours and the idle timeout; the
+    the reminder limits with a switch for all reminders and the reminder volume; brightness, rotation and skin; night hours and the idle timeout; the
     time zone. Wi-Fi networks are added on the device apart from the groups.
   The settings of each of these groups can be written as text and read back, for the setup page, in the form and by the
     rules of the settings file. A missing or invalid one is reported by its key name and leaves the whole group unchanged.
@@ -31,7 +31,7 @@ Must:
   A line whose first non-blank character is `#` is a comment. Blank lines are ignored.
   Keys: `wifi_ssid`, `wifi_password`, `wifi_ssid_N` and `wifi_password_N` for N from 2 to 5, `dexcom_username`, `dexcom_password`, `dexcom_region` (`us`, `ous` or `jp`),
     `unit` (`mgdl` or `mmol`), `urgent_low`, `low`, `high`, `very_high`, `brightness`, `timezone`, `night_start`,
-    `night_end`, `idle_off_hours`, `rotation`, `reminders`, `high_reminder_minutes`, `low_reminder_minutes`,
+    `night_end`, `idle_off_hours`, `rotation`, `skin`, `reminders`, `high_reminder_minutes`, `low_reminder_minutes`,
     `reminder_volume`.
   `wifi_ssid` / `wifi_password` is network 1. `wifi_ssid_N` / `wifi_password_N` add network N, for N from 2 to 5.
     Numbers may be skipped, for example networks 1, 2 and 4. The networks are listed in order of their number.
@@ -52,6 +52,7 @@ Must:
   `idle_off_hours` is a whole number of hours from `0` to `99`.
   `rotation` is `auto`, `0` or `180`. `auto` follows the motion sensor; `0` and `180` fix the picture upright or
     upside down.
+  `skin` is `none` or `christmas`, the decoration of the screen.
   `reminders` is `on` or `off`. `off` turns off all reminders and keeps their limits.
   `high_reminder_minutes` and `low_reminder_minutes` are whole numbers of minutes from `0` to `300`. `0` turns that
     reminder off.
@@ -72,6 +73,8 @@ Must:
     thresholds in the unit of the file, and version `2` for thresholds in the other unit.
   Reminders are stored as version `2`. Those stored by earlier firmware as version `1`, without a volume, stay in effect
     with the volume of the file.
+  Brightness, rotation and skin are stored as version `2`. Brightness and rotation stored by earlier firmware as version
+    `1` stay in effect with the skin of the file.
   The time zone is stored as version `2`. One stored by earlier firmware as version `1`, together with a Dexcom region,
     stays in effect. The region stored with it is ignored.
   At startup, a stored group replaces that of a valid settings file only when it is complete, valid by the rules above,
@@ -133,6 +136,7 @@ Tasks:
   [x] #12 Read the optional `reminders` key.
   [x] #13 Store the unit with the thresholds, and the time zone as a group of its own.
   [x] #14 Read the optional `reminder_volume` key and store it with the reminders.
+  [x] #15 Read the optional `skin` key and store it with brightness and rotation.
 
 Done when:
   The parsing and validation rules and the check of stored groups are covered by native tests that pass with `pio test -e native`.
@@ -179,6 +183,11 @@ Scenario: reminders stored before there was a volume
   When the device starts with a file that has `reminder_volume=quiet` and the same reminder limits and switch
   Then reminders are still switched off and the volume is quiet
 
+Scenario: display settings stored before there was a skin
+  Given earlier firmware stored the brightness `high`
+  When the device starts with a file that has `skin=christmas` and the same brightness and rotation as when it was stored
+  Then the brightness is `high` and the skin is `christmas`
+
 Scenario: time zone stored together with a region
   Given earlier firmware stored the region `jp` and the time zone `JST-9`
   When the device starts with a file that has `dexcom_region=us` and the same `timezone` as when they were stored
@@ -197,6 +206,7 @@ Example:
   default night hours: `night_start=22:00`, `night_end=07:00`
   default idle timeout: `idle_off_hours=6`
   default rotation: `rotation=auto`
+  default skin: `skin=none`
   default reminder switch: `reminders=on`
   default time zone: `timezone=auto`
   default reminder limits: `high_reminder_minutes=120`, `low_reminder_minutes=30`
@@ -231,6 +241,8 @@ Example: settings file
   night_end=07:00
   # optional: auto follows how the device stands, 0 or 180 fixes the picture
   rotation=auto
+  # optional: none or christmas, which lets snowflakes fall over the screen
+  skin=none
   # optional: on or off, for all reminders
   reminders=on
   # optional: remind after this many minutes above high or below low, 0 to never

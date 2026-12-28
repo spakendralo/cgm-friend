@@ -182,7 +182,7 @@ below describes the target state.
 
 - **FR-18 - MUST:** Touching the glucose screen with two fingers opens a configuration menu in which the owner can
   change the settings, in five groups: the unit and the thresholds of `FR-5`; the reminder limits of `FR-16`, a switch
-  for all reminders and the volume of the beeps (`FR-17`); the starting brightness (`FR-7`) and the rotation (`FR-14`); the night hours and the idle timeout
+  for all reminders and the volume of the beeps (`FR-17`); the starting brightness (`FR-7`), the rotation (`FR-14`) and the skin (`FR-25`); the night hours and the idle timeout
   (`FR-13`); the time zone (`FR-12`). It also adds and forgets Wi-Fi networks (`FR-20`).
   Changing the unit converts the thresholds (`DEC-24`). Tapping a setting opens an editor with minus and plus buttons, or a page with its choices, that allow only
   valid values. A change applies only when it is saved, and then at once, without a restart. The menu closes by its
@@ -245,6 +245,15 @@ below describes the target state.
     - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd,
       SpecDD /src/websetup/websetup.sdd
     - **Verified by:** `AC-28`, `AC-29`
+
+- **FR-25 - MUST:** The owner can choose a skin that decorates the screen: none, the default, or Christmas, with which a few
+  snowflakes fall over the picture. The snowflakes never cover the glucose value or the trend, and they are left out where
+  a phone has to scan the QR code (`FR-21`). The setting is changed like all others (`FR-24`) and applies at once.
+    - **Source:** ISSUE-25; owner decisions, 2026-12-28 (falling, over everything but the value, not on the QR page);
+      ASSUMPTION: number, size and colour of the snowflakes, proposed by Claude
+    - **Realized by:** SpecDD /src/display/display.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd,
+      SpecDD /src/websetup/websetup.sdd
+    - **Verified by:** `AC-31`
 
 ## Quality Requirements
 
@@ -563,6 +572,20 @@ over NTP (`DEC-7`).
     - **Consequences:** Changing the unit back can leave a threshold slightly different from before.
     - **Source:** ISSUE-29; owner decision, 2026-12-27; ASSUMPTION: the order on the phone page, proposed by Claude
 
+- **DEC-25 - Let snowflakes fall five times a second over an unchanged picture**
+    - **Context:** `FR-25`. The screen is otherwise redrawn only when something on it changes, and anything that stands
+      still ages the panel unevenly (`DEC-9`).
+    - **Decision:** Snowflakes move 5 times per second. Each time they are drawn into the finished frame, the frame is sent,
+      and the pixels under them are put back, so the screen itself is not drawn again. They fade out around the value and
+      the trend arrow.
+    - **Alternatives:** One step per second, which looks jerky; snowflakes that only follow the drift, which protects the
+      panel least; snowflakes behind all content; snowflakes over everything, which could hide part of a digit; a second
+      frame buffer.
+    - **Consequences:** With the skin on, the whole frame is sent 5 times per second, which takes time from the main loop
+      and more power. A snowflake can cover a graph dot or a letter for a moment.
+    - **Source:** ISSUE-25; owner decisions, 2026-12-28 (motion, overlap); ASSUMPTION: the fading and the way of drawing,
+      proposed by Claude
+
 ## SpecDD Realization
 
 - `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
@@ -654,6 +677,9 @@ over NTP (`DEC-7`).
 - **AC-30:** `reminder_volume` in the settings file, `Volume` in the menu and `Volume` on the phone page each change how
   loud the beeps are. The three volumes are clearly different. A volume saved in the menu or on the page is heard at once
   and is still in effect after a power cycle.
+- **AC-31:** `skin=christmas` in the settings file, `Skin` in the menu and `Skin` on the phone page each make snowflakes fall
+  evenly over the glucose screen and the menu, in either rotation, and `none` removes them at once. The value and the
+  arrow are never covered, the QR code page has no snowflakes, and taps and swipes work as before.
 
 ## Risks
 

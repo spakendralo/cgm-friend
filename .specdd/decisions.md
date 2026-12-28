@@ -213,3 +213,48 @@ username and password are not stored in the chip, and the card with a valid sett
 - Keep the region changeable in all three places, as before.
 
 **Reason:** Not given
+
+## DEC-0015: Let the Christmas snowflakes fall gently
+
+- **Date:** 2026-12-28 08:53
+- **Decided by:** spake
+- **Written in:** [src/display/display.sdd](../src/display/display.sdd), Must: "Snowflakes move 5 times per second"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), FR-25 and DEC-25
+
+**Decision:** With the Christmas skin (GitHub issue #25), snowflakes fall gently in about 5 small steps per second and sway a
+little. The whole frame is sent to the panel 5 times per second while the skin is on.
+
+**Alternatives:**
+- One step of a few pixels per second.
+- Static snowflakes that only follow the drift of 1 px per minute.
+
+**Reason:** Not given
+
+## DEC-0016: Keep snowflakes off the glucose value only
+
+- **Date:** 2026-12-28 08:53
+- **Decided by:** spake
+- **Written in:** [src/display/display.sdd](../src/display/display.sdd), Must: "Snowflakes are drawn over everything except"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), FR-25 and DEC-25
+
+**Decision:** Snowflakes are drawn on top of the graph, the age and the status text, but keep clear of the glucose value and the
+trend arrow.
+
+**Alternatives:**
+- Pass behind all content, so that only the black background and the tinted zones of the graph show snowflakes.
+- Draw them on top of everything, also the value, as GitHub issue #25 first said.
+
+**Reason:** Not given
+
+## DEC-0017: Show snowflakes on every screen but the QR code page
+
+- **Date:** 2026-12-28 08:53
+- **Decided by:** spake
+- **Written in:** [src/display/display.sdd](../src/display/display.sdd), Must: "Snowflakes appear on every screen but the setup page"; [dsd/glucose-viewing/dexcom-friend.md](../dsd/glucose-viewing/dexcom-friend.md), FR-25
+
+**Decision:** The snowflakes appear on the glucose, status and menu screens. The page of `Phone setup` stays without them, so that
+phones can scan its QR code.
+
+**Alternatives:**
+- Only the glucose screen.
+- Every screen, also the page with the QR code.
+
+**Reason:** Not given

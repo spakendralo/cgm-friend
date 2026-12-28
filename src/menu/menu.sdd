@@ -28,13 +28,13 @@ Must:
     `Very low`, and then `Unit`.
   `Reminders` lists `Reminders`, the switch for all reminders, `High after` and `Low after`, the two limits, and
     `Volume`, that of the beeps, with the choices `Loud`, `Normal` and `Quiet`.
-  `Display` lists `Brightness`, the starting level, and `Rotation`.
+  `Display` lists `Brightness`, the starting level, `Rotation` and `Skin`, with the choices `None` and `Christmas`.
   `Night & idle` lists `Night from`, `Night until` and `Off after`, the idle timeout.
   `Time` lists `Time zone`.
   Tapping a threshold, a limit, a night time or the idle timeout opens its editor, which shows its name, its value and
     the buttons `-`, `+`, `Cancel` and `Save`.
-  Tapping the unit, the reminder switch, the volume, the brightness, the rotation or the time zone opens a page with one
-    button per choice and `Cancel`. Tapping a choice saves it.
+  Tapping the unit, the reminder switch, the volume, the brightness, the rotation, the skin or the time zone opens a page
+    with one button per choice and `Cancel`. Tapping a choice saves it.
   Saving another unit converts the thresholds with it, by the rules of @Settings.
   The choices of the time zone are `Auto`, the zones of @TimeZone.common and `Other`, which opens the text editor for a
     POSIX TZ string. It starts with the active string.
@@ -95,6 +95,7 @@ Tasks:
   [x] #7 Add the unit, the time zone and Wi-Fi networks, with a text editor.
   [ ] #8 Check on the board that a Wi-Fi password can be typed without trouble, and that a network can be added and
     forgotten.
+  [x] #9 Add the skin.
 
 Done when:
   The pages, value limits, repeating, choices, lists in parts, the text editor, Wi-Fi networks, saving, reset, the setup page and the timeout are covered by native tests that pass with

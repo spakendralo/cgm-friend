@@ -237,10 +237,11 @@ void test_page_shows_the_settings_in_effect_in_their_unit() {
   device.active.thresholds = {30, 39, 100, 139};
   device.active.remindersOn = false;
   device.active.rotation = Settings::Rotation::UpsideDown;
+  device.active.skin = Settings::Skin::Christmas;
   const std::string page = renderPage(openFlow(0, 1, device), {}, TOKEN, 1);
   for (const char *part : {"(mmol/L)", "name=low type=text required value='3,9'", "inputmode=decimal",
                            "<option value=off selected>", "<option value=low selected>", "<option value=180 selected>",
-                           "name=reminder_volume", "<option value=normal selected>",
+                           "name=skin", "<option value=christmas selected>", "name=reminder_volume", "<option value=normal selected>",
                            "name=high_reminder_minutes type=number required value='120' min=0 max=300",
                            "name=night_start type=time required value='22:00'",
                            "name=idle_off_hours type=number required value='6' min=0 max=99"}) {

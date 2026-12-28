@@ -99,6 +99,18 @@ Must:
     value Dexcom reports, and its top is the `very_high` threshold.
   Nothing above `very_high` is shown: a reading above it is drawn at the top edge of the graph.
   Each screen update appears at once, without visible partial drawing. The frame buffer is in PSRAM.
+  With the skin `christmas` from @Settings, 8 snowflakes fall down the screen as the viewer sees it, in either rotation,
+    swaying a little. With `none` there is no decoration.
+  Snowflakes appear on every screen but the setup page of the menu, whose QR code must stay readable. Screens shown
+    before valid settings are known have none.
+  Snowflakes are drawn over everything except the glucose value and the trend arrow or no-entry sign next to it. A flake
+    fades as it comes near these and is not drawn within 4 px of them, so it is never taken for a digit or a comma.
+  Snowflakes are pale blue six-armed stars, 15 to 21 px across, that cannot be taken for the white dots of the graph. They
+    dim with the brightness level like everything else.
+  Snowflakes move 5 times per second by 2 to 4 px, the larger ones faster, correctly also when `millis()` wraps around.
+    They do not move while the display is off. A flake that has left the bottom enters at the top in another column.
+  Snowflakes change nothing else: what is under a flake is back as soon as it has moved on, and touches are judged as
+    without them.
   Status screens show a title and wrapped text, such as the settings instructions and settings problems.
   The band is chosen by comparing the value as drawn, in the chosen unit, with the thresholds in that unit.
   A value below `low` is low, below `urgent_low` is urgent low, above `high` is high and above `very_high` is very
@@ -128,7 +140,7 @@ Must:
   The other settings in the menu are shown as `On` or `Off`, minutes such as `120 min`, hours such as `6 h`, local times
     such as `22:00`, `High`, `Medium` or `Low`, and `Auto`, `0` or `180`. A limit or idle timeout of `0` is shown as
     `Off`. On a page of choices, the active one is highlighted.
-  The unit is shown as `mg/dL` or `mmol/L`, and the time zone as `Auto`, the
+  The skin is shown as `None` or `Christmas`, the unit as `mg/dL` or `mmol/L`, and the time zone as `Auto`, the
     name of a common zone or `Custom`.
   A text being typed that is too wide for the line is shown with its end. A password is only drawn as @ConfigMenu masks
     it. Network names in the menu that are too wide end with `...`.
@@ -167,7 +179,7 @@ Must:
     sign is shown and its blinking, the brightness cycle, telling a swipe, a tap and a two-finger touch apart, the
     window steps, the graph's vertical scale and dot positions in each window, the drift path, the half swap, night
     hours, the idle timeout, reminders, their buttons and answers, changed settings, the texts of settings in the menu,
-    and turning touch coordinates build and run on the host, without display or touch code.
+    the places, shape and fading of snowflakes, and turning touch coordinates build and run on the host, without display or touch code.
 
 Must not:
   Fetch data or manage connections itself.
@@ -233,13 +245,16 @@ Tasks:
   [x] #27 Correct touch coordinates by taps on targets, measured on the board.
   [x] #28 Check on the board that the keys of the text editor are hit where they are tapped.
   [ ] #24 Check on the board that phones read the QR code at every brightness.
+  [x] #29 Let snowflakes fall over the screen with the skin `christmas`.
+  [ ] #30 Check on the board that the snowflakes move evenly, that touch still reacts at once, and that they are
+    comfortable at night.
 
 Done when:
   Band choice, value formatting, age text, the clock text and its choice of offset, the stale rule, when the no-entry
     sign is shown and its blinking, the brightness cycle, telling a swipe, a tap and a two-finger touch apart, the
     window steps, the graph's vertical scale and dot positions in each window, the drift path, the half swap, night
     hours, the idle timeout, reminders, their buttons and answers, changed settings, the texts of settings in the menu,
-    and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
+    the places, shape and fading of snowflakes, and turning touch coordinates are covered by native tests that pass with `pio test -e native`.
 
 Scenario: open the menu
   Given the glucose screen is shown at medium brightness with the 3-hour window
@@ -262,6 +277,17 @@ Scenario: changed unit applies at once
   Given a value of `190` mg/dL is shown in the high colour
   When the unit is changed to mmol/L and the menu is closed
   Then the value is `10,6`, still in the high colour, and the graph's line for high is labelled `10,0`
+
+Scenario: snowflake near the value
+  Given the skin is `christmas` and a current value is shown
+  When a snowflake falls through the place of the value
+  Then it fades out above the value and appears again below it
+  And no digit, arrow or no-entry sign is covered
+
+Scenario: phone setup with a skin
+  Given the skin is `christmas` and the menu is open
+  When the person opens `Phone setup`
+  Then no snowflake is on the screen until the setup page is left
 
 Scenario: reminders switched off while one is shown
   Given `High for 2 h` is shown and beeps every minute

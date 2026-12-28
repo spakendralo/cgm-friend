@@ -49,6 +49,7 @@ void setValue(Settings::Adjustable &s, ConfigMenu::Item item, int16_t value) {
     case Item::ReminderVolume: s.reminderVolume = static_cast<Settings::ReminderVolume>(value); break;
     case Item::Brightness: s.brightness = static_cast<Settings::Brightness>(value); break;
     case Item::Rotation: s.rotation = static_cast<Settings::Rotation>(value); break;
+    case Item::Skin: s.skin = static_cast<Settings::Skin>(value); break;
     case Item::NightStart: s.nightStartMinute = static_cast<uint16_t>(value); break;
     case Item::NightEnd: s.nightEndMinute = static_cast<uint16_t>(value); break;
     case Item::IdleOff: s.idleOffHours = static_cast<uint8_t>(value); break;
@@ -116,6 +117,7 @@ const char *ConfigMenu::name(Item item) {
     case Item::ReminderVolume: return "Volume";
     case Item::Brightness: return "Brightness";
     case Item::Rotation: return "Rotation";
+    case Item::Skin: return "Skin";
     case Item::NightStart: return "Night from";
     case Item::NightEnd: return "Night until";
     case Item::Unit: return "Unit";
@@ -129,7 +131,7 @@ std::vector<ConfigMenu::Item> ConfigMenu::items(Group group) {
   switch (group) {
     case Group::Thresholds: return {Item::VeryHigh, Item::High, Item::Low, Item::VeryLow, Item::Unit};
     case Group::Reminders: return {Item::RemindersOn, Item::HighReminder, Item::LowReminder, Item::ReminderVolume};
-    case Group::Display: return {Item::Brightness, Item::Rotation};
+    case Group::Display: return {Item::Brightness, Item::Rotation, Item::Skin};
     case Group::Time: return {Item::TimeZone};
     case Group::NightIdle: break;
   }
@@ -149,6 +151,7 @@ std::vector<int16_t> ConfigMenu::choices(Item item) {
     case Item::Rotation:
       return {number(Settings::Rotation::Auto), number(Settings::Rotation::Upright),
               number(Settings::Rotation::UpsideDown)};
+    case Item::Skin: return {number(Settings::Skin::None), number(Settings::Skin::Christmas)};
     case Item::Unit: return {number(GlucoseUnit::MgDl), number(GlucoseUnit::MmolL)};
     case Item::TimeZone: {
       std::vector<int16_t> all;
@@ -174,6 +177,7 @@ int16_t ConfigMenu::valueOf(const Settings::Adjustable &s, Item item) {
     case Item::ReminderVolume: return static_cast<int16_t>(s.reminderVolume);
     case Item::Brightness: return static_cast<int16_t>(s.brightness);
     case Item::Rotation: return static_cast<int16_t>(s.rotation);
+    case Item::Skin: return static_cast<int16_t>(s.skin);
     case Item::NightStart: return static_cast<int16_t>(s.nightStartMinute);
     case Item::NightEnd: return static_cast<int16_t>(s.nightEndMinute);
     case Item::Unit: return static_cast<int16_t>(s.unit);

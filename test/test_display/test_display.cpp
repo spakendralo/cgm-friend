@@ -1,6 +1,7 @@
 // Host tests for the display logic: pio test -e native
 #include <unity.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <initializer_list>
 
@@ -1096,6 +1097,8 @@ void test_menu_values() {
   assertText("Auto|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Auto)));
   assertText("0|", text(Item::Rotation, static_cast<int>(Settings::Rotation::Upright)));
   assertText("180|", text(Item::Rotation, static_cast<int>(Settings::Rotation::UpsideDown)));
+  assertText("None|", text(Item::Skin, static_cast<int>(Settings::Skin::None)));
+  assertText("Christmas|", text(Item::Skin, static_cast<int>(Settings::Skin::Christmas)));
   assertText("mmol/L|", text(Item::Unit, static_cast<int>(GlucoseUnit::MmolL)));
   assertText("Auto|", text(Item::TimeZone, 0));
   assertText("London|", text(Item::TimeZone, 1));
@@ -1127,6 +1130,77 @@ void test_corrected_touches_reach_the_menu_buttons() {
   const ConfigMenu::Button close = menu.buttons().back();
   TEST_ASSERT_TRUE(corner.x >= close.x && corner.x < close.x + close.width);
   TEST_ASSERT_TRUE(corner.y >= close.y + display::DRIFT_MAX && corner.y < close.y + close.height);
+}
+
+void test_snowflakes_fall_and_come_back_in_another_column() {
+  for (size_t i = 0; i < display::SNOWFLAKE_COUNT; ++i) {
+    int rounds = 0;
+    int minY = display::PANEL_HEIGHT;
+    int maxY = 0;
+    display::Snowflake last = display::snowflakeAt(i, 0);
+    for (uint32_t step = 1; step < 2000; ++step) {
+      const display::Snowflake flake = display::snowflakeAt(i, step);
+      TEST_ASSERT_TRUE(flake.radius >= 7 && flake.radius <= display::SNOWFLAKE_RADIUS_MAX);
+      TEST_ASSERT_TRUE(flake.x - flake.radius >= 0 && flake.x + flake.radius < display::PANEL_WIDTH);
+      if (flake.y < last.y) {
+        ++rounds;
+        TEST_ASSERT_TRUE(std::abs(flake.x - last.x) > 20);
+        // Neither the last nor the first place shows more than its outermost row.
+        TEST_ASSERT_TRUE(last.y > display::PANEL_HEIGHT && flake.y < 0);
+      } else {
+        TEST_ASSERT_TRUE(flake.y - last.y >= 2 && flake.y - last.y <= 4);
+        TEST_ASSERT_TRUE(std::abs(flake.x - last.x) <= 2);
+      }
+      minY = std::min<int>(minY, flake.y);
+      maxY = std::max<int>(maxY, flake.y);
+      last = flake;
+    }
+    TEST_ASSERT_TRUE(rounds >= 8 && minY < 0 && maxY > display::PANEL_HEIGHT);
+  }
+}
+
+void test_snowflake_shape_is_a_star_inside_its_radius() {
+  for (int16_t radius = 7; radius <= display::SNOWFLAKE_RADIUS_MAX; ++radius) {
+    int covered = 0;
+    for (int16_t y = -radius - 1; y <= radius + 1; ++y) {
+      for (int16_t x = -radius - 1; x <= radius + 1; ++x) {
+        const uint8_t coverage = display::snowflakeCoverage(x, y, radius);
+        TEST_ASSERT_EQUAL(coverage, display::snowflakeCoverage(-x, -y, radius));  // the same upside down
+        if (std::abs(x) > radius || std::abs(y) > radius) {
+          TEST_ASSERT_EQUAL(0, coverage);
+        }
+        covered += coverage > 0;
+      }
+    }
+    TEST_ASSERT_EQUAL(255, display::snowflakeCoverage(0, 0, radius));
+    TEST_ASSERT_TRUE(display::snowflakeCoverage(0, radius - 2, radius) > 200);  // an arm
+    TEST_ASSERT_EQUAL(0, display::snowflakeCoverage(radius - 1, 0, radius));    // between two arms
+    TEST_ASSERT_TRUE(covered < (2 * radius + 1) * (2 * radius + 1) * 2 / 3);
+  }
+}
+
+// Scenario: snowflake near the value
+void test_snowflakes_fade_out_around_the_value() {
+  const display::Rect value{60, 100, 240, 92};
+  auto opacity = [&](int x, int y) {
+    return display::snowflakeOpacity({static_cast<int16_t>(x), static_cast<int16_t>(y), 8}, value);
+  };
+  TEST_ASSERT_EQUAL(255, opacity(180, 40));
+  TEST_ASSERT_TRUE(opacity(180, 70) > 0 && opacity(180, 70) < 255);
+  TEST_ASSERT_EQUAL(0, opacity(180, 100 - 8 - display::SNOW_CLEAR_PX));
+  TEST_ASSERT_EQUAL(0, opacity(180, 146));
+  TEST_ASSERT_EQUAL(0, opacity(180, 191 + 8 + display::SNOW_CLEAR_PX));
+  TEST_ASSERT_EQUAL(255, opacity(180, 240));
+  TEST_ASSERT_EQUAL(0, opacity(52, 146));
+  TEST_ASSERT_EQUAL(255, opacity(20, 146));
+  TEST_ASSERT_EQUAL(255, display::snowflakeOpacity({180, 146, 8}, display::Rect{}));  // no value on the screen
+}
+
+void test_blend() {
+  TEST_ASSERT_EQUAL_HEX16(0x1234, display::blend(0x1234, 0xFFFF, 0));
+  TEST_ASSERT_EQUAL_HEX16(0xABCD, display::blend(0x1234, 0xABCD, 255));
+  TEST_ASSERT_EQUAL_HEX16(0x7BEF, display::blend(0x0000, 0xFFFF, 128));
+  TEST_ASSERT_EQUAL_HEX16(0x8410, display::blend(0xFFFF, 0x0000, 128));
 }
 
 int main() {
@@ -1206,5 +1280,9 @@ int main() {
   RUN_TEST(test_printable_name);
   RUN_TEST(test_touches_are_corrected_to_their_target);
   RUN_TEST(test_corrected_touches_reach_the_menu_buttons);
+  RUN_TEST(test_snowflakes_fall_and_come_back_in_another_column);
+  RUN_TEST(test_snowflake_shape_is_a_star_inside_its_radius);
+  RUN_TEST(test_snowflakes_fade_out_around_the_value);
+  RUN_TEST(test_blend);
   return UNITY_END();
 }

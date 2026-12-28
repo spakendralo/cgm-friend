@@ -30,6 +30,7 @@ constexpr const char *KEY_NIGHT_START = "night_start";
 constexpr const char *KEY_NIGHT_END = "night_end";
 constexpr const char *KEY_IDLE_OFF_HOURS = "idle_off_hours";
 constexpr const char *KEY_ROTATION = "rotation";
+constexpr const char *KEY_SKIN = "skin";
 constexpr const char *KEY_HIGH_REMINDER_MINUTES = "high_reminder_minutes";
 constexpr const char *KEY_LOW_REMINDER_MINUTES = "low_reminder_minutes";
 
@@ -43,7 +44,7 @@ constexpr const char *KNOWN_KEYS[] = {
     KEY_DEXCOM_USERNAME, KEY_DEXCOM_PASSWORD,
     KEY_DEXCOM_REGION, KEY_UNIT, KEY_URGENT_LOW, KEY_LOW, KEY_HIGH, KEY_VERY_HIGH,
     KEY_BRIGHTNESS, KEY_TIMEZONE, KEY_NIGHT_START, KEY_NIGHT_END, KEY_IDLE_OFF_HOURS,
-    KEY_ROTATION, KEY_REMINDERS, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES, KEY_REMINDER_VOLUME,
+    KEY_ROTATION, KEY_SKIN, KEY_REMINDERS, KEY_HIGH_REMINDER_MINUTES, KEY_LOW_REMINDER_MINUTES, KEY_REMINDER_VOLUME,
 };
 constexpr size_t KEY_COUNT = sizeof(KNOWN_KEYS) / sizeof(KNOWN_KEYS[0]);
 
@@ -55,10 +56,12 @@ constexpr int MMOL_TENTHS_MAX = 222;
 
 // A record of a stored group: version, unit of the stored thresholds, then the stored and the file's values as
 // little-endian 16-bit numbers. Version 2 depends on the group: for thresholds, the file has the other unit, and for
-// reminders, whose version 1 ended with the limits, the values include the volume.
+// reminders, whose version 1 ended with the limits, the values include the volume, and for the display, whose version 1
+// ended with the rotation, the skin.
 constexpr uint8_t STORED_VERSION = 1;
 constexpr uint8_t STORED_VERSION_OTHER_UNIT = 2;
 constexpr uint8_t STORED_VERSION_WITH_VOLUME = 2;
+constexpr uint8_t STORED_VERSION_WITH_SKIN = 2;
 constexpr uint8_t STORED_VERSION_WITHOUT_REGION = 2;
 constexpr size_t STORED_HEADER_BYTES = 2;
 
@@ -211,7 +214,7 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
     case Settings::Group::Reminders:
       return {number(a.remindersOn), number(a.highReminderMinutes), number(a.lowReminderMinutes),
               number(a.reminderVolume)};
-    case Settings::Group::Display: return {number(a.brightness), number(a.rotation)};
+    case Settings::Group::Display: return {number(a.brightness), number(a.rotation), number(a.skin)};
     case Settings::Group::NightIdle:
       return {number(a.nightStartMinute), number(a.nightEndMinute), number(a.idleOffHours)};
     case Settings::Group::Time: {
@@ -229,8 +232,7 @@ std::vector<int16_t> groupValues(Settings::Group group, const Settings::Adjustab
 // False when they are not valid settings.
 bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settings::Adjustable &a) {
   const size_t least = group == Settings::Group::Thresholds || group == Settings::Group::Reminders ? 4
-                       : group == Settings::Group::NightIdle                                       ? 3
-                       : group == Settings::Group::Display                                         ? 2
+                       : group == Settings::Group::NightIdle || group == Settings::Group::Display  ? 3
                                                                                                    : 1;
   if (v.size() < least) {
     return false;
@@ -252,11 +254,13 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settin
       return true;
     case Settings::Group::Display:
       if (!within(0, static_cast<int>(Settings::Brightness::Low)) ||
-          !within(1, static_cast<int>(Settings::Rotation::UpsideDown))) {
+          !within(1, static_cast<int>(Settings::Rotation::UpsideDown)) ||
+          !within(2, static_cast<int>(Settings::Skin::Christmas))) {
         return false;
       }
       a.brightness = static_cast<Settings::Brightness>(v[0]);
       a.rotation = static_cast<Settings::Rotation>(v[1]);
+      a.skin = static_cast<Settings::Skin>(v[2]);
       return true;
     case Settings::Group::NightIdle:
       if (!within(0, MINUTES_PER_DAY - 1) || !within(1, MINUTES_PER_DAY - 1) || v[0] == v[1] ||
@@ -283,6 +287,7 @@ bool setGroupValues(Settings::Group group, const std::vector<int16_t> &v, Settin
 // The text of an enum setting, in the order of the enum's numbers.
 constexpr const char *BRIGHTNESS_TEXT[] = {"high", "medium", "low"};
 constexpr const char *ROTATION_TEXT[] = {"auto", "0", "180"};
+constexpr const char *SKIN_TEXT[] = {"none", "christmas"};
 constexpr const char *VOLUME_TEXT[] = {"loud", "normal", "quiet"};
 constexpr const char *REGION_TEXT[] = {"us", "ous", "jp"};
 constexpr const char *TIME_ZONE_AUTO = "auto";
@@ -296,9 +301,9 @@ bool parseUnit(const std::string &s, GlucoseUnit &unit) {
 }
 constexpr const char *UNIT_PROBLEM = "must be mgdl or mmol";
 
-template <typename T>
-bool parseChoice(const std::string &s, const char *const (&texts)[3], T &out) {
-  for (int i = 0; i < 3; ++i) {
+template <typename T, size_t N>
+bool parseChoice(const std::string &s, const char *const (&texts)[N], T &out) {
+  for (size_t i = 0; i < N; ++i) {
     if (s == texts[i]) {
       out = static_cast<T>(i);
       return true;
@@ -364,6 +369,10 @@ void readGroup(Settings::Group group,
       v = value(KEY_ROTATION);
       if (v != nullptr && !parseChoice(*v, ROTATION_TEXT, a.rotation)) {
         problem(KEY_ROTATION, "must be auto, 0 or 180");
+      }
+      v = value(KEY_SKIN);
+      if (v != nullptr && !parseChoice(*v, SKIN_TEXT, a.skin)) {
+        problem(KEY_SKIN, "must be none or christmas");
       }
       break;
     }
@@ -460,8 +469,8 @@ const char *Settings::timeZoneProblem(const std::string &text) {
 }
 
 Settings::Adjustable Settings::adjustable() const {
-  return {thresholds, remindersOn,      highReminderMinutes, lowReminderMinutes, reminderVolume, brightness,
-          rotation,   nightStartMinute, nightEndMinute,      idleOffHours,       unit,           timeZoneText};
+  return {thresholds, remindersOn, highReminderMinutes, lowReminderMinutes, reminderVolume, brightness,  rotation,
+          skin,       nightStartMinute, nightEndMinute, idleOffHours,       unit,           timeZoneText};
 }
 
 void Settings::adjust(const Adjustable &values) {
@@ -472,6 +481,7 @@ void Settings::adjust(const Adjustable &values) {
   reminderVolume = values.reminderVolume;
   brightness = values.brightness;
   rotation = values.rotation;
+  skin = values.skin;
   nightStartMinute = values.nightStartMinute;
   nightEndMinute = values.nightEndMinute;
   idleOffHours = values.idleOffHours;
@@ -508,7 +518,8 @@ std::vector<Settings::Field> Settings::fields(Group group, const Adjustable &a) 
               {KEY_REMINDER_VOLUME, VOLUME_TEXT[static_cast<int>(a.reminderVolume)]}};
     case Group::Display:
       return {{KEY_BRIGHTNESS, BRIGHTNESS_TEXT[static_cast<int>(a.brightness)]},
-              {KEY_ROTATION, ROTATION_TEXT[static_cast<int>(a.rotation)]}};
+              {KEY_ROTATION, ROTATION_TEXT[static_cast<int>(a.rotation)]},
+              {KEY_SKIN, SKIN_TEXT[static_cast<int>(a.skin)]}};
     case Group::Time:
       return {{KEY_TIMEZONE, a.timeZoneText.empty() ? TIME_ZONE_AUTO : a.timeZoneText}};
     case Group::NightIdle: break;
@@ -561,6 +572,7 @@ std::vector<uint8_t> Settings::encodeStored(Group group, const Adjustable &value
   std::vector<uint8_t> record = {
       thresholds && values.unit != file.unit ? STORED_VERSION_OTHER_UNIT
       : group == Group::Reminders            ? STORED_VERSION_WITH_VOLUME
+      : group == Group::Display              ? STORED_VERSION_WITH_SKIN
       : group == Group::Time                 ? STORED_VERSION_WITHOUT_REGION
                                              : STORED_VERSION,
       static_cast<uint8_t>(thresholds && values.unit == GlucoseUnit::MmolL ? 1 : 0)};
@@ -576,14 +588,21 @@ std::vector<uint8_t> Settings::encodeStored(Group group, const Adjustable &value
 bool Settings::decodeStored(Group group, const std::vector<uint8_t> &given, const Adjustable &file,
                             Adjustable &values) {
   std::vector<uint8_t> record = given;
-  // Reminders stored before there was a volume get the file's, as if it had been stored with them.
-  constexpr size_t LIMITS_BYTES = 3 * 2;  // the switch and the two limits
-  if (group == Group::Reminders && record.size() == STORED_HEADER_BYTES + 2 * LIMITS_BYTES &&
-      record[0] == STORED_VERSION) {
-    const uint8_t volume[] = {static_cast<uint8_t>(file.reminderVolume), 0};
-    record[0] = STORED_VERSION_WITH_VOLUME;
-    record.insert(record.end(), std::begin(volume), std::end(volume));
-    record.insert(record.begin() + STORED_HEADER_BYTES + LIMITS_BYTES, std::begin(volume), std::end(volume));
+  // Adds the last value of a group to a record of version 1, which did not have it yet: the one of the file, as if it had
+  // been stored with the others. `oldBytes` is the size of the values without it.
+  auto addLastValue = [&record](size_t oldBytes, uint8_t version, uint8_t fileValue) {
+    if (record.size() != STORED_HEADER_BYTES + 2 * oldBytes || record[0] != STORED_VERSION) {
+      return;
+    }
+    const uint8_t added[] = {fileValue, 0};
+    record[0] = version;
+    record.insert(record.end(), std::begin(added), std::end(added));
+    record.insert(record.begin() + STORED_HEADER_BYTES + oldBytes, std::begin(added), std::end(added));
+  };
+  if (group == Group::Reminders) {
+    addLastValue(3 * 2, STORED_VERSION_WITH_VOLUME, static_cast<uint8_t>(file.reminderVolume));
+  } else if (group == Group::Display) {
+    addLastValue(2 * 2, STORED_VERSION_WITH_SKIN, static_cast<uint8_t>(file.skin));
   }
   // Time zones were once stored with the Dexcom region before the length of each text. The region is dropped.
   if (group == Group::Time && record.size() >= STORED_HEADER_BYTES + 4 && record[0] == STORED_VERSION) {
