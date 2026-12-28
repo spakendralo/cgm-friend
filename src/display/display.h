@@ -301,6 +301,33 @@ class Blink {
   uint32_t phaseStartMs_ = 0;
 };
 
+// The skin `christmas`: snowflakes that fall over the picture, as the viewer sees it. They are not part of the layout
+// and do not drift with it.
+constexpr uint32_t SNOW_STEP_MS = 200;
+constexpr size_t SNOWFLAKE_COUNT = 8;
+constexpr int16_t SNOWFLAKE_RADIUS_MAX = 10;
+// Around the value and the trend, flakes nearer than SNOW_CLEAR_PX are not drawn, and fade over the next SNOW_FADE_PX.
+constexpr int16_t SNOW_CLEAR_PX = 4;
+constexpr int16_t SNOW_FADE_PX = 24;
+
+struct Snowflake {
+  int16_t x;  // of its middle
+  int16_t y;
+  int16_t radius;
+};
+
+// Where a flake is after a number of steps. `index` is below SNOWFLAKE_COUNT.
+Snowflake snowflakeAt(size_t index, uint32_t step);
+
+// How much of the pixel (dx, dy) from the middle of a flake is covered by its shape, a star with six arms: 0 to 255.
+uint8_t snowflakeCoverage(int16_t dx, int16_t dy, int16_t radius);
+
+// How strongly a flake is drawn, 0 to 255, next to an area to keep clear. An area without a width keeps nothing clear.
+uint8_t snowflakeOpacity(const Snowflake &flake, const Rect &keepClear);
+
+// An RGB565 colour with another one over it, at an opacity of 0 to 255.
+uint16_t blend(uint16_t under, uint16_t over, uint8_t opacity);
+
 }  // namespace display
 
 // Everything the glucose screen shows. The main loop fills it from the other modules.
@@ -381,7 +408,7 @@ class GlucoseScreen {
   void showStatus(const std::string &title, StatusTone titleTone, const std::vector<StatusLine> &lines);
   void showReading(const GlucoseScreenState &state);
 
-  // Call from the main loop: drifts the picture, blinks the no-entry sign, runs the idle timeout and handles taps and
+  // Call from the main loop: drifts the picture, blinks the no-entry sign, moves the snowflakes, runs the idle timeout and handles taps and
   // swipes.
   void poll();
 
@@ -393,6 +420,8 @@ class GlucoseScreen {
 
  private:
   void present(const std::string &key);
+  bool snows() const;
+  void flushFrame();
   void updateClock();
   void shiftFrame(int dx, int dy);
   void turnFrame();
@@ -451,6 +480,14 @@ class GlucoseScreen {
   display::Blink blink_;
   bool noEntry_ = false;         // the last glucose screen has the no-entry sign, visible or not
   bool noEntryVisible_ = false;  // and the sign is in its visible phase
+  display::Rect valueArea_{};    // of the last glucose screen, at no offset: the value and the trend, if any
+  uint32_t snowStep_ = 0;
+  uint32_t snowStepMs_ = 0;  // when the last step was due
+  struct CoveredPixel {
+    size_t index;
+    uint16_t color;
+  };
+  std::vector<CoveredPixel> covered_;  // by snowflakes while a frame is sent
 };
 
 #endif

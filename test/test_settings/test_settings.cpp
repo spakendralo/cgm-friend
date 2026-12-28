@@ -74,6 +74,7 @@ void test_defaults() {
   TEST_ASSERT_TRUE(r.settings.dexcomRegion == Settings::Region::OUS);
   TEST_ASSERT_TRUE(r.settings.brightness == Settings::Brightness::Low);
   TEST_ASSERT_TRUE(r.settings.rotation == Settings::Rotation::Auto);
+  TEST_ASSERT_TRUE(r.settings.skin == Settings::Skin::None);
   TEST_ASSERT_EQUAL(54, r.settings.thresholds.urgentLow);
   TEST_ASSERT_EQUAL(70, r.settings.thresholds.low);
   TEST_ASSERT_EQUAL(180, r.settings.thresholds.high);
@@ -300,6 +301,15 @@ void test_brightness_levels() {
                    Settings::Brightness::Medium);
 }
 
+void test_skin() {
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "skin=none\n").settings.skin == Settings::Skin::None);
+  TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "skin=christmas\n").settings.skin == Settings::Skin::Christmas);
+  for (const char *bad : {"", "off", "Christmas", "xmas"}) {
+    TEST_ASSERT_TRUE_MESSAGE(
+        hasProblem(Settings::parse(REQUIRED + "skin=" + bad + "\n"), "skin", "must be none or christmas"), bad);
+  }
+}
+
 void test_rotation() {
   TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "rotation=auto\n").settings.rotation == Settings::Rotation::Auto);
   TEST_ASSERT_TRUE(Settings::parse(REQUIRED + "rotation=0\n").settings.rotation == Settings::Rotation::Upright);
@@ -448,7 +458,7 @@ const Settings::Adjustable FILE_VALUES = Settings().adjustable();  // the defaul
 // Every setting differs from the file's.
 Settings::Adjustable savedValues() {
   return {{55, 72, 200, 260}, false, 95, 0, Settings::ReminderVolume::Quiet, Settings::Brightness::High,
-          Settings::Rotation::UpsideDown, 0, 1439, 99, GlucoseUnit::MgDl, "JST-9"};
+          Settings::Rotation::UpsideDown, Settings::Skin::Christmas, 0, 1439, 99, GlucoseUnit::MgDl, "JST-9"};
 }
 
 std::vector<uint8_t> encode(Group group, const Settings::Adjustable &values) {
@@ -502,6 +512,29 @@ void test_reminders_stored_without_a_volume_get_that_of_the_file() {
   Settings::Adjustable edited = FILE_VALUES;
   edited.lowReminderMinutes = 25;
   assertRejected(Group::Reminders, old, edited);
+}
+
+// Scenario: display settings stored before there was a skin
+void test_display_settings_stored_without_a_skin_get_that_of_the_file() {
+  const std::vector<uint8_t> old = {1, 0, 0, 0, 2, 0, 2, 0, 0, 0};  // high and 180, over low and auto
+  for (auto skin : {Settings::Skin::None, Settings::Skin::Christmas}) {
+    Settings::Adjustable file = FILE_VALUES;
+    file.skin = skin;
+    Settings::Adjustable values = file;
+    TEST_ASSERT_TRUE(Settings::decodeStored(Group::Display, old, values, values));
+    TEST_ASSERT_TRUE(values.brightness == Settings::Brightness::High);
+    TEST_ASSERT_TRUE(values.rotation == Settings::Rotation::UpsideDown);
+    TEST_ASSERT_TRUE(values.skin == skin);
+  }
+  Settings::Adjustable edited = FILE_VALUES;
+  edited.brightness = Settings::Brightness::Medium;
+  assertRejected(Group::Display, old, edited);
+}
+
+void test_an_edited_skin_in_the_file_wins() {
+  Settings::Adjustable file = FILE_VALUES;
+  file.skin = Settings::Skin::Christmas;
+  assertRejected(Group::Display, encode(Group::Display, savedValues()), file);
 }
 
 void test_an_edited_volume_in_the_file_wins() {
@@ -591,6 +624,9 @@ void test_invalid_stored_values_are_rejected() {
   record = encode(Group::Display, savedValues());
   record[4] = 3;  // no such rotation
   assertRejected(Group::Display, record);
+  record = encode(Group::Display, savedValues());
+  record[6] = 2;  // no such skin
+  assertRejected(Group::Display, record);
 }
 
 void test_adjust_sets_every_adjustable_setting() {
@@ -646,7 +682,7 @@ void test_wrong_fields_change_nothing() {
                {{"reminders", ""}, {"high_reminder_minutes", "10"}, {"low_reminder_minutes", "301"},
                 {"reminder_volume", "0"}}).c_str());
   TEST_ASSERT_EQUAL_STRING("rotation must be auto, 0 or 180;",
-                           problems(Group::Display, {{"brightness", "high"}, {"rotation", "90"}}).c_str());
+                           problems(Group::Display, {{"brightness", "high"}, {"rotation", "90"}, {"skin", "none"}}).c_str());
   TEST_ASSERT_EQUAL_STRING(
       "night_end must differ from the other night time;",
       problems(Group::NightIdle, {{"night_start", "7:00"}, {"night_end", " 07:00 "}, {"idle_off_hours", "1"}}).c_str());
@@ -804,6 +840,7 @@ int main() {
   RUN_TEST(test_invalid_enums);
   RUN_TEST(test_brightness_levels);
   RUN_TEST(test_rotation);
+  RUN_TEST(test_skin);
   RUN_TEST(test_mgdl_threshold_rules);
   RUN_TEST(test_mmol_threshold_rules);
   RUN_TEST(test_threshold_in_wrong_unit);
@@ -819,6 +856,8 @@ int main() {
   RUN_TEST(test_the_threshold_record_keeps_its_format);
   RUN_TEST(test_reminders_stored_without_a_volume_get_that_of_the_file);
   RUN_TEST(test_an_edited_volume_in_the_file_wins);
+  RUN_TEST(test_display_settings_stored_without_a_skin_get_that_of_the_file);
+  RUN_TEST(test_an_edited_skin_in_the_file_wins);
   RUN_TEST(test_a_file_with_any_other_threshold_wins);
   RUN_TEST(test_a_file_edit_drops_only_its_own_group);
   RUN_TEST(test_a_changed_unit_drops_only_thresholds);

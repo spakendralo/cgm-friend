@@ -179,7 +179,7 @@ void test_top_page_lists_the_groups_and_closes() {
 
 void test_group_pages_list_their_settings_and_go_back() {
   ConfigMenu menu = openMenu();
-  const size_t counts[] = {5, 4, 2, 3, 1};
+  const size_t counts[] = {5, 4, 3, 3, 1};
   for (size_t i = 0; i < 5; ++i) {
     tap(menu, Settings::GROUPS[i]);
     assertPage(Page::Group, menu);
@@ -403,6 +403,17 @@ void test_choose_brightness_and_rotation() {
   request = menu.takeRequest();
   TEST_ASSERT_TRUE(request.values.rotation == Settings::Rotation::UpsideDown);
   TEST_ASSERT_TRUE(request.values.brightness == Settings::Brightness::High);
+}
+
+void test_choose_a_skin() {
+  ConfigMenu menu = openGroup(Group::Display);
+  tap(menu, Item::Skin);
+  choose(menu, static_cast<int>(Settings::Skin::Christmas));
+  const auto request = menu.takeRequest();
+  assertRequest(Kind::Store, request);
+  TEST_ASSERT_TRUE(request.group == Group::Display);
+  TEST_ASSERT_TRUE(request.values.skin == Settings::Skin::Christmas);
+  TEST_ASSERT_TRUE(request.values.rotation == Settings::Rotation::Auto);
 }
 
 void test_failed_choice_stays_on_its_page() {
@@ -842,6 +853,7 @@ int main() {
   RUN_TEST(test_choose_a_volume);
   RUN_TEST(test_choosing_the_active_choice_or_cancel_stores_nothing);
   RUN_TEST(test_choose_brightness_and_rotation);
+  RUN_TEST(test_choose_a_skin);
   RUN_TEST(test_failed_choice_stays_on_its_page);
   RUN_TEST(test_reminder_limits_step_by_5_minutes_within_their_range);
   RUN_TEST(test_idle_timeout_steps_by_an_hour_within_its_range);

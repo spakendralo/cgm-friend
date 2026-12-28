@@ -1,5 +1,6 @@
 #include "display.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <cstdio>
@@ -365,6 +366,7 @@ MenuValue menuValue(ConfigMenu::Item item, int16_t value, GlucoseUnit unit) {
         case Settings::Rotation::UpsideDown: break;
       }
       return {"180", ""};
+    case Item::Skin: return {static_cast<Settings::Skin>(value) == Settings::Skin::Christmas ? "Christmas" : "None", ""};
     case Item::Unit: return {static_cast<GlucoseUnit>(value) == GlucoseUnit::MmolL ? "mmol/L" : "mg/dL", ""};
     case Item::TimeZone:
       if (value == ConfigMenu::OTHER_TIME_ZONE) {
@@ -538,6 +540,66 @@ ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset 
   return ReminderButton::None;
 }
 
+Snowflake snowflakeAt(size_t index, uint32_t step) {
+  constexpr int16_t RADII[SNOWFLAKE_COUNT] = {8, 10, 7, 9, 7, 10, 8, 9};
+  constexpr uint32_t SPEEDS[] = {2, 3, 3, 4};  // px per step, for radius 7 to 10
+  constexpr int16_t COLUMN = PANEL_WIDTH / static_cast<int16_t>(SNOWFLAKE_COUNT);
+  constexpr int16_t SWAY = 10;
+  constexpr uint32_t SWAY_STEPS = 64;
+  constexpr float TWO_PI_F = 6.2831853f;
+
+  Snowflake flake;
+  flake.radius = RADII[index];
+  // From just above the panel to just below it, and then again in another column. The flakes start spread over it.
+  const uint32_t path = static_cast<uint32_t>(PANEL_HEIGHT + 2 * flake.radius);
+  const uint32_t moved = step * SPEEDS[flake.radius - 7] + (index * 5 % SNOWFLAKE_COUNT) * path / SNOWFLAKE_COUNT;
+  const size_t column = (index + moved / path * 3) % SNOWFLAKE_COUNT;
+  const float phase = static_cast<float>((step + index * 11) % SWAY_STEPS) / SWAY_STEPS;
+  flake.x = static_cast<int16_t>(COLUMN / 2 + static_cast<int16_t>(column) * COLUMN +
+                                 std::lround(SWAY * std::sin(phase * TWO_PI_F)));
+  flake.y = static_cast<int16_t>(static_cast<int16_t>(moved % path) - flake.radius);
+  return flake;
+}
+
+uint8_t snowflakeCoverage(int16_t dx, int16_t dy, int16_t radius) {
+  constexpr float HALF_LINE = 0.6f;
+  constexpr float SIN_60 = 0.8660254f;
+  const float reach = radius - HALF_LINE - 0.5f;  // of an arm, so that its end stays inside the radius
+  const float twig = 0.38f * reach;               // the length of the two twigs on each arm, 60 degrees off it
+  const float axes[3][2] = {{0, 1}, {SIN_60, 0.5f}, {SIN_60, -0.5f}};
+  auto squared = [](float x, float y) { return x * x + y * y; };
+  float nearest = squared(radius, radius);  // the square of the distance to the nearest line
+  for (const auto &axis : axes) {
+    // Along and beside the axis. Both arms on it and both sides of an arm are alike.
+    const float along = std::fabs(dx * axis[0] + dy * axis[1]);
+    const float beside = std::fabs(dx * axis[1] - dy * axis[0]);
+    nearest = std::fmin(nearest, squared(std::fmax(along - reach, 0.0f), beside));
+    const float fromX = along - 0.5f * reach;
+    const float t = std::fmin(std::fmax(fromX * 0.5f + beside * SIN_60, 0.0f), twig);
+    nearest = std::fmin(nearest, squared(fromX - t * 0.5f, beside - t * SIN_60));
+  }
+  const float covered = std::fmin(std::fmax(HALF_LINE + 0.5f - std::sqrt(nearest), 0.0f), 1.0f);
+  return static_cast<uint8_t>(covered * 255);
+}
+
+uint8_t snowflakeOpacity(const Snowflake &flake, const Rect &keepClear) {
+  if (keepClear.width <= 0) {
+    return 255;
+  }
+  const int besideX = std::max(keepClear.x - flake.x, flake.x - (keepClear.x + keepClear.width - 1));
+  const int besideY = std::max(keepClear.y - flake.y, flake.y - (keepClear.y + keepClear.height - 1));
+  const int distance = std::max(besideX, besideY) - flake.radius - SNOW_CLEAR_PX;
+  return static_cast<uint8_t>(std::min(std::max(distance, 0), static_cast<int>(SNOW_FADE_PX)) * 255 / SNOW_FADE_PX);
+}
+
+uint16_t blend(uint16_t under, uint16_t over, uint8_t opacity) {
+  auto mix = [opacity](int from, int to) { return from + (to - from) * opacity / 255; };
+  const int r = mix(under >> 11, over >> 11);
+  const int g = mix(under >> 5 & 0x3F, over >> 5 & 0x3F);
+  const int b = mix(under & 0x1F, over & 0x1F);
+  return static_cast<uint16_t>(r << 11 | g << 5 | b);
+}
+
 }  // namespace display
 
 #ifdef ARDUINO
@@ -548,7 +610,6 @@ ReminderButton reminderButtonAt(Point start, Point end, bool graphOnTop, Offset 
 #include <Wire.h>
 #include <qrcode.h>
 
-#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <functional>
@@ -652,6 +713,7 @@ constexpr uint16_t COLOR_YELLOW = RGB565(255, 230, 0);
 constexpr uint16_t COLOR_MAGENTA = RGB565(255, 60, 255);
 constexpr uint16_t COLOR_CYAN = RGB565(80, 210, 255);
 constexpr uint16_t COLOR_BUTTON = RGB565(55, 55, 65);
+constexpr uint16_t COLOR_SNOW = RGB565(165, 205, 255);
 constexpr uint16_t COLOR_CHOSEN = RGB565(0, 80, 130);  // the active one of several choices
 
 // Dark shades of the band colours, for the graph zones.
@@ -940,6 +1002,56 @@ void GlucoseScreen::turnFrame() {
   std::reverse(fb, fb + static_cast<size_t>(WIDTH) * HEIGHT);
 }
 
+// Whether snowflakes are drawn on the current screen: not on the setup page, whose QR code must stay readable.
+bool GlucoseScreen::snows() const {
+  return adjustable_.skin == Settings::Skin::Christmas && menu_.page() != ConfigMenu::Page::PhoneSetup;
+}
+
+// Sends the frame to the panel, with the snowflakes over it. The frame buffer itself is without them again afterwards.
+void GlucoseScreen::flushFrame() {
+  if (!snows()) {
+    canvas_->flush();
+    return;
+  }
+  // Only the glucose screen has a value to keep clear.
+  display::Rect clear{};
+  if (shownKey_.rfind("reading|", 0) == 0) {
+    clear = valueArea_;
+    clear.x += shownOffset_.dx;
+    clear.y += shownOffset_.dy;
+  }
+  uint16_t *fb = canvas_->getFramebuffer();
+  covered_.clear();
+  for (size_t i = 0; i < display::SNOWFLAKE_COUNT; ++i) {
+    const display::Snowflake flake = display::snowflakeAt(i, snowStep_);
+    const int opacity = display::snowflakeOpacity(flake, clear);
+    if (opacity == 0) {
+      continue;
+    }
+    for (int16_t dy = -flake.radius; dy <= flake.radius; ++dy) {
+      for (int16_t dx = -flake.radius; dx <= flake.radius; ++dx) {
+        const int x = flake.x + dx;
+        const int y = flake.y + dy;
+        const uint8_t coverage = display::snowflakeCoverage(dx, dy, flake.radius);
+        if (coverage == 0 || x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) {
+          continue;
+        }
+        size_t index = static_cast<size_t>(y) * WIDTH + x;
+        if (upsideDown_) {
+          index = static_cast<size_t>(WIDTH) * HEIGHT - 1 - index;
+        }
+        covered_.push_back({index, fb[index]});
+        fb[index] = display::blend(fb[index], COLOR_SNOW, static_cast<uint8_t>(coverage * opacity / 255));
+      }
+    }
+  }
+  canvas_->flush();
+  // Backwards, because flakes can overlap.
+  for (auto pixel = covered_.rbegin(); pixel != covered_.rend(); ++pixel) {
+    fb[pixel->index] = pixel->color;
+  }
+}
+
 void GlucoseScreen::setRotation(bool upsideDown) {
   if (upsideDown == upsideDown_) {
     return;
@@ -947,7 +1059,7 @@ void GlucoseScreen::setRotation(bool upsideDown) {
   upsideDown_ = upsideDown;
   if (ready_ && !shownKey_.empty()) {
     turnFrame();
-    canvas_->flush();
+    flushFrame();
   }
 }
 
@@ -967,7 +1079,14 @@ void GlucoseScreen::poll() {
       const int sign = upsideDown_ ? -1 : 1;
       shiftFrame(sign * (offset.dx - shownOffset_.dx), sign * (offset.dy - shownOffset_.dy));
       shownOffset_ = offset;
-      canvas_->flush();
+      flushFrame();
+    }
+  }
+  if (millis() - snowStepMs_ >= display::SNOW_STEP_MS) {
+    snowStepMs_ = millis();
+    if (ready_ && !shownKey_.empty() && snows() && brightnessIndex_ != display::BRIGHTNESS_OFF) {
+      ++snowStep_;
+      flushFrame();
     }
   }
   // Blinks from here rather than with the main loop's screen updates, which are not exactly 1 s apart.
@@ -1251,7 +1370,7 @@ void GlucoseScreen::present(const std::string &key) {
   if (upsideDown_) {
     turnFrame();
   }
-  canvas_->flush();
+  flushFrame();
 }
 
 // Wraps text to at most `maxLines` lines; longer text ends with `...` on the last line.
@@ -1666,6 +1785,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
   const int16_t graphTop = graphOnTop ? 0 : HALF;
 
   canvas_->fillScreen(COLOR_BLACK);
+  valueArea_ = {};
   if (!valueText.empty()) {
     // The font leaves up to 19 px before a digit, most before a `1`. Without taking that off, the value would run
     // into the gap before the arrow.
@@ -1675,6 +1795,7 @@ void GlucoseScreen::showReading(const GlucoseScreenState &state) {
     const int16_t trendWidth = noEntry_ ? ARROW_BOX : trendBoxWidth(trend);
     const int16_t total = valueWidth + (trendWidth > 0 ? ARROW_GAP + trendWidth : 0);
     const int16_t x = (WIDTH - total) / 2;
+    valueArea_ = {x, top, total, VALUE_HEIGHT};
     canvas_->setFont(FONT_VALUE);
     canvas_->setTextColor(valueColor);
     canvas_->setCursor(x - valueLeft, top + valueBaseline);

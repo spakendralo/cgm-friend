@@ -17,6 +17,8 @@ struct Settings {
   enum class Brightness { High, Medium, Low };
   // `auto` follows the motion sensor; the others fix the picture upright or upside down.
   enum class Rotation { Auto, Upright, UpsideDown };
+  // A decoration drawn over the screen.
+  enum class Skin { None, Christmas };
   enum class ReminderVolume { Loud, Normal, Quiet };
 
   // Thresholds in the chosen unit: whole mg/dL, or tenths of mmol/L (`39` means 3,9 mmol/L).
@@ -41,6 +43,7 @@ struct Settings {
     ReminderVolume reminderVolume;
     Brightness brightness;
     Rotation rotation;
+    Skin skin;
     uint16_t nightStartMinute;
     uint16_t nightEndMinute;
     uint8_t idleOffHours;
@@ -84,6 +87,7 @@ struct Settings {
   // Daytime hours without a touch before the display turns off; 0 never turns it off.
   uint8_t idleOffHours = 6;
   Rotation rotation = Rotation::Auto;
+  Skin skin = Skin::None;
   // False turns off all reminders and keeps their limits.
   bool remindersOn = true;
   // Minutes above `high` or below `low` before a reminder; 0 never reminds.

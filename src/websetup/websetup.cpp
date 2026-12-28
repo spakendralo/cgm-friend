@@ -110,6 +110,7 @@ const std::vector<FieldStyle> &fieldStyles() {
        {{"high", "High"}, {"medium", "Medium"}, {"low", "Low"}}},
       {"rotation", Item::Rotation, nullptr, 0, "",
        {{"auto", "Auto"}, {"0", "0 (upright)"}, {"180", "180 (upside down)"}}},
+      {"skin", Item::Skin, nullptr, 0, "", {{"none", "None"}, {"christmas", "Christmas"}}},
       {"night_start", Item::NightStart, "time", 0, "", {}},
       {"night_end", Item::NightEnd, "time", 0, "", {}},
       {"idle_off_hours", Item::IdleOff, "number", Settings::IDLE_OFF_HOURS_MAX, "daytime hours without a touch, 0 = never",

@@ -23,7 +23,7 @@ class ConfigMenu {
   enum class Item {
     VeryHigh, High, Low, VeryLow,
     RemindersOn, HighReminder, LowReminder, ReminderVolume,
-    Brightness, Rotation,
+    Brightness, Rotation, Skin,
     NightStart, NightEnd, IdleOff,
     Unit, TimeZone,
   };
