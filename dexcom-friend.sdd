@@ -5,7 +5,7 @@ Platform: C++/Arduino/ESP32-S3/PlatformIO
 Purpose:
   A desk or bedside display that shows a person's live Dexcom CGM glucose reading.
   It runs on the Waveshare ESP32-S3-Touch-AMOLED-1.8 V2 and gets readings from Dexcom Share over Wi-Fi.
-  It is a hobby convenience display, not a medical device or alarm.
+  It is a research project, not a medical device or alarm.
 
 Structure:
   ./platformio.ini: Build, board, memory and library configuration
@@ -17,6 +17,8 @@ Structure:
   ./test: PlatformIO default test directory
 
 Owns:
+  ./README.md
+  ./LICENSE
   ./platformio.ini
   ./docs/similar-projects.md
 

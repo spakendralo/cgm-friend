@@ -258,3 +258,17 @@ phones can scan its QR code.
 - Every screen, also the page with the QR code.
 
 **Reason:** Not given
+
+## DEC-0018: License the project under GPLv3
+
+- **Date:** 2026-12-29 08:38
+- **Decided by:** spake
+- **Written in:** Not in a spec
+
+**Decision:** dexcom-friend is licensed under the GNU General Public License, version 3. The README presents it as a research project,
+says that it is not a medical device and must not be used for medical treatment, and says that the creator guarantees nothing about the
+device or any consequence caused by it.
+
+**Alternatives:** None recorded
+
+**Reason:** Not given
