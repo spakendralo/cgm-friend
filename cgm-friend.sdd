@@ -21,6 +21,7 @@ Owns:
   ./LICENSE
   ./platformio.ini
   ./docs/similar-projects.md
+  ./docs/images
 
 References:
   ./dsd/glucose-viewing.md

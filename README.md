@@ -2,6 +2,10 @@
 
 A research project: firmware for a small desk or bedside screen that shows Dexcom glucose readings.
 
+<p align="center">
+  <img src="docs/images/glucose-in-range.png" width="300" alt="Glucose screen: 118 mg/dL in green with a steady trend arrow, the time, the age of the reading and a 3-hour graph">
+</p>
+
 > [!WARNING]
 > **This is not a medical device. Do not use it for medical treatment.**
 >
@@ -24,6 +28,36 @@ Wi-Fi and shows:
 - optional reminders after a long time above or below the chosen range
 
 Dexcom Share is reached through an unofficial interface, which can change or stop working at any time.
+
+## Screens
+
+The pictures are drawn by the firmware's own display code, with made-up readings.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/glucose-in-range.png" width="180" alt="118 mg/dL in green with a 3-hour graph"><br>In range</td>
+    <td align="center"><img src="docs/images/glucose-high.png" width="180" alt="194 mg/dL in yellow, rising, with a 6-hour graph"><br>High, last 6 hours</td>
+    <td align="center"><img src="docs/images/glucose-reminder.png" width="180" alt="62 mg/dL in orange, low for 50 min, with buttons to snooze or ignore"><br>Low reminder</td>
+    <td align="center"><img src="docs/images/glucose-stale.png" width="180" alt="No recent data, last reading 24 min ago"><br>No recent data</td>
+  </tr>
+</table>
+
+Touch the screen with two fingers to open the menu:
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/menu-settings-1.png" width="180" alt="Settings menu: Thresholds, Reminders, Display, Night and idle, Phone setup"><br>Settings</td>
+    <td align="center"><img src="docs/images/menu-settings-2.png" width="180" alt="Settings menu, second page: Time, Wi-Fi, Reset"><br>Settings, after More</td>
+    <td align="center"><img src="docs/images/menu-thresholds.png" width="180" alt="Thresholds: very high 250, high 180, low 70, very low 54, unit mg/dL"><br>Thresholds</td>
+    <td align="center"><img src="docs/images/menu-editor.png" width="180" alt="Editor for the high threshold with minus and plus buttons"><br>Changing a value</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/menu-reminders.png" width="180" alt="Reminders: on, high after 120 min, low after 30 min, volume normal"><br>Reminders</td>
+    <td align="center"><img src="docs/images/menu-display.png" width="180" alt="Display: brightness, rotation and skin"><br>Display</td>
+    <td align="center"><img src="docs/images/menu-night.png" width="180" alt="Night and idle: night from 22:00 until 07:00, off after 6 h"><br>Night &amp; idle</td>
+    <td align="center"><img src="docs/images/menu-wifi.png" width="180" alt="Wi-Fi: add a network, or open a known one"><br>Wi-Fi</td>
+  </tr>
+</table>
 
 ## Try it
 
