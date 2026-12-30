@@ -15,8 +15,6 @@ the choice are included when available. The logged text stays fixed, even if the
   word for word in `intake.md`.
 - Both logs together.
 
-**Reason:** Not given
-
 ## DEC-0002: Keep the decision log in the .specdd folder
 
 - **Date:** 2026-12-27 16:33
@@ -27,8 +25,6 @@ the choice are included when available. The logged text stays fixed, even if the
 
 **Alternatives:**
 - `decisions.md` in the project's root folder, where the log was first created.
-
-**Reason:** The decision log is a plugin of SpecDD, so its file belongs in the SpecDD folder.
 
 ## DEC-0003: Play three tones for each reminder beep
 
@@ -45,8 +41,6 @@ whole sequence, and playback stays in the sound task outside the main loop.
 **Alternatives:**
 - One beep of 400 ms for each reminder sound, as before.
 
-**Reason:** The single reminder beep is not heard enough and is easy to miss.
-
 ## DEC-0004: Open the phone setup directly from the menu
 
 - **Date:** 2026-12-27 16:57
@@ -59,8 +53,6 @@ no pages for Wi-Fi networks any more: known networks are listed and forgotten on
 **Alternatives:**
 - Keep a page in between that lists the known networks and has a button for the setup, so that networks can be forgotten
   without a phone.
-
-**Reason:** Not given
 
 ## DEC-0005: Call the menu row "Phone setup"
 
@@ -75,8 +67,6 @@ the glucose screen after a minute offline uses the same name.
 - `Web setup`
 - `Wi-Fi & web`
 
-**Reason:** Not given
-
 ## DEC-0006: Keep the phone setup open after a change
 
 - **Date:** 2026-12-27 16:57
@@ -90,8 +80,6 @@ the device, a `Finish` button on the page, or after 10 minutes without use.
 - Close 10 seconds after a tested Wi-Fi network was saved unless the page is used again, as before, and stay open only
   after other settings.
 
-**Reason:** Not given
-
 ## DEC-0007: Rename the module wifisetup to websetup
 
 - **Date:** 2026-12-27 16:57
@@ -103,8 +91,6 @@ device settings of the menu as well as Wi-Fi.
 
 **Alternatives:**
 - Keep the name `src/wifisetup`, for a smaller change.
-
-**Reason:** Not given
 
 ## DEC-0008: Make every setting changeable on the card, in the menu and on the phone page
 
@@ -118,8 +104,6 @@ device and on the phone page (GitHub issue #29). The menu therefore lists, adds 
 `Phone setup` in the menu still starts the access point and shows its QR code at once.
 
 **Alternatives:** None recorded
-
-**Reason:** Not given
 
 ## DEC-0009: Keep the Dexcom username and password on the microSD card only
 
@@ -135,9 +119,6 @@ card and are not stored in the chip. The card with a valid settings file therefo
 - Store them encrypted in the chip.
 - Make the card optional.
 
-**Reason:** The card is always necessary, because otherwise the Dexcom password is not known. No reason was given for keeping
-the credentials out of the chip.
-
 ## DEC-0010: Type text on the device with two taps on large keys
 
 - **Date:** 2026-12-27 18:13
@@ -151,8 +132,6 @@ character. Passwords are masked except for the last typed character.
 - A full QWERTY keyboard with keys about 3 mm wide.
 - A character picker with minus and plus.
 
-**Reason:** Not given
-
 ## DEC-0011: Convert the thresholds when the unit changes on the device
 
 - **Date:** 2026-12-27 18:13
@@ -164,8 +143,6 @@ and rounded to the step of the new unit, for example 180 mg/dL to 10,0 mmol/L.
 
 **Alternatives:**
 - Reset the thresholds to the defaults of the new unit.
-
-**Reason:** Not given
 
 ## DEC-0012: Offer three reminder volumes: quiet, normal and loud
 
@@ -181,8 +158,6 @@ written as `quiet`, `normal` and `loud`. This changes the fixed 0 dB of DEC-0003
 - A fourth level, very quiet, at -24 dB.
 - The five levels of the hardware check sketch, written in dB: -12, -4, 0, +12 and +24 dB.
 
-**Reason:** Not given
-
 ## DEC-0013: Play a beep when a new reminder volume is saved
 
 - **Date:** 2026-12-27 18:47
@@ -195,8 +170,6 @@ volume, also when reminders are switched off.
 **Alternatives:**
 - Play it only for a change in the menu.
 - Play no preview.
-
-**Reason:** Not given
 
 ## DEC-0014: Keep the Dexcom region on the microSD card only
 
@@ -212,8 +185,6 @@ username and password are not stored in the chip, and the card with a valid sett
 **Alternatives:**
 - Keep the region changeable in all three places, as before.
 
-**Reason:** Not given
-
 ## DEC-0015: Let the Christmas snowflakes fall gently
 
 - **Date:** 2026-12-28 08:53
@@ -226,8 +197,6 @@ little. The whole frame is sent to the panel 5 times per second while the skin i
 **Alternatives:**
 - One step of a few pixels per second.
 - Static snowflakes that only follow the drift of 1 px per minute.
-
-**Reason:** Not given
 
 ## DEC-0016: Keep snowflakes off the glucose value only
 
@@ -242,8 +211,6 @@ trend arrow.
 - Pass behind all content, so that only the black background and the tinted zones of the graph show snowflakes.
 - Draw them on top of everything, also the value, as GitHub issue #25 first said.
 
-**Reason:** Not given
-
 ## DEC-0017: Show snowflakes on every screen but the QR code page
 
 - **Date:** 2026-12-28 08:53
@@ -257,8 +224,6 @@ phones can scan its QR code.
 - Only the glucose screen.
 - Every screen, also the page with the QR code.
 
-**Reason:** Not given
-
 ## DEC-0018: License the project under GPLv3
 
 - **Date:** 2026-12-29 08:38
@@ -271,8 +236,6 @@ device or any consequence caused by it.
 
 **Alternatives:** None recorded
 
-**Reason:** Not given
-
 ## DEC-0019: Name the project cgm-friend
 
 - **Date:** 2026-12-29 08:45
@@ -284,4 +247,17 @@ description can still name Dexcom, so that it is understandable that the device 
 
 **Alternatives:** None recorded
 
-**Reason:** Not given
+## DEC-0020: Leave the reason out of the decision log
+
+- **Date:** 2026-12-30 15:47
+- **Decided by:** spake
+- **Written in:** [.specdd/decision-log/plugin.md](decision-log/plugin.md), Fields and Entry Format
+- **Replaces:** DEC-0001
+
+**Decision:** cgm-friend keeps a log of the decisions that have been taken. Each entry has the date, the text of the
+decision as it was taken, a link to the spec where it is written, and who took it. The alternatives are included when
+available. Entries have no reason, and the reasons in DEC-0001 to DEC-0019 were removed as a one-time exception. Apart
+from that, the logged text stays fixed, even if the decision changes later.
+
+**Alternatives:**
+- Keep the reason in each entry, as before.

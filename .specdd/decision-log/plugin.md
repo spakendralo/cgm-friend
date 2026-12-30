@@ -3,7 +3,10 @@
 ## Purpose
 
 Keep a dated, permanent record of the decisions taken in this project: what was decided at that moment, where the
-decision now lives in the specs, which alternatives there were, why this one was chosen, and who decided.
+decision now lives in the specs, which alternatives there were, and who decided.
+
+The log is needed when several people work on the same project, so that each of them can understand the reasoning in the
+past: what was decided, what else was considered, and whom to ask about it.
 
 Specs describe the current state and change over time. The log keeps each decision as it was when it was taken. When
 the two differ, the spec is the active contract and the log is history.
@@ -67,11 +70,9 @@ decision changes a spec, update the spec first, within normal SpecDD authority, 
   none.
 - **Alternatives:** the other options that were actually considered, including options the agent proposed and the
   Operator did not choose. Write `None recorded` if there were none. Do not invent alternatives afterwards.
-- **Reason:** why the Operator chose this option, as they stated it. Write `Not given` if they gave no reason. Do not
-  guess, and do not present the agent's own arguments as the Operator's reason.
 - **Replaces:** the ID of the earlier decision this one changes. Leave the line out if there is none.
 
-Missing alternatives or a missing reason never block logging, and the agent does not need to ask for them.
+Missing alternatives never block logging, and the agent does not need to ask for them.
 
 ## Entry Format
 
@@ -87,6 +88,4 @@ Missing alternatives or a missing reason never block logging, and the agent does
 
 **Alternatives:**
 - <option that was not chosen>
-
-**Reason:** <the Operator's reason>
 ```
