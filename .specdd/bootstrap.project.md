@@ -1,6 +1,6 @@
 # SpecDD project specific overrides
 
-Project facts and rules for dexcom-friend. They apply to every spec in this project.
+Project facts and rules for cgm-friend. They apply to every spec in this project.
 
 ## Hardware
 - **Board:** Waveshare ESP32-S3-Touch-AMOLED-1.8, **version 2** (the version is on the label on the back).

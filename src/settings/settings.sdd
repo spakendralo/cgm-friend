@@ -15,7 +15,7 @@ Must:
   Settings include: up to 5 Wi-Fi networks with their passwords, Dexcom username and password, Dexcom region, unit,
     urgent low, low, high and very high thresholds, brightness, time zone, night hours, the idle timeout, the
     screen rotation, the skin, the reminder limits and the reminder volume.
-  Settings are read from `/dexcom-friend.cfg` in the root of the microSD card.
+  Settings are read from `/cgm-friend.cfg` in the root of the microSD card.
   The owner changes settings by editing that file on a computer. All settings but the
     Dexcom username, password and region can also be changed on the device, in these groups: the unit with the four thresholds;
     the reminder limits with a switch for all reminders and the reminder volume; brightness, rotation and skin; night hours and the idle timeout; the
@@ -215,7 +215,7 @@ Example:
   default thresholds with `unit=mmol`: urgent low `3,0`, low `3,9`, high `10,0`, very high `13,9`
 
 Example: settings file
-  # dexcom-friend settings
+  # cgm-friend settings
   # optional: Wi-Fi networks can also be added on the device
   wifi_ssid=HomeNet
   wifi_password=secret

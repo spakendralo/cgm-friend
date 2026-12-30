@@ -1491,7 +1491,7 @@ void GlucoseScreen::drawMenuHead(const std::vector<ConfigMenu::Group> &changed) 
     case Page::ConfirmReset: {
       title("Reset settings?");
       const bool forgets = menu_.hasAddedNetworks();
-      drawCentered(changed.empty() && !forgets ? "Nothing changed on the device" : "Back to dexcom-friend.cfg:", FONT_MEDIUM,
+      drawCentered(changed.empty() && !forgets ? "Nothing changed on the device" : "Back to cgm-friend.cfg:", FONT_MEDIUM,
                    90, COLOR_MUTED);
       int16_t baseline = 132;
       for (ConfigMenu::Group group : changed) {
@@ -1509,7 +1509,7 @@ void GlucoseScreen::drawMenuHead(const std::vector<ConfigMenu::Group> &changed) 
       title("Wi-Fi network");
       const int16_t y =
           drawWrapped(display::printableName(menu_.networkName()), FONT_LARGE, LINE_LARGE, 100, COLOR_WHITE) + 10;
-      drawWrapped(menu_.isNetworkFromFile() ? "From dexcom-friend.cfg. It can only be removed there." : "Added on the device.",
+      drawWrapped(menu_.isNetworkFromFile() ? "From cgm-friend.cfg. It can only be removed there." : "Added on the device.",
                   FONT_MEDIUM, DETAIL_LINE + 4, y, COLOR_MUTED);
       break;
     }

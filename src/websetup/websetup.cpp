@@ -459,7 +459,7 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
                        uint32_t version) {
   std::string page =
       "<!doctype html><html lang=en><head><meta charset=utf-8>"
-      "<meta name=viewport content='width=device-width,initial-scale=1'><title>dexcom-friend setup</title><style>"
+      "<meta name=viewport content='width=device-width,initial-scale=1'><title>cgm-friend setup</title><style>"
       "body{font:17px system-ui,sans-serif;max-width:30em;margin:0 auto;padding:16px;background:#111;color:#eee}"
       ":root{color-scheme:dark}h1{font-size:22px}h2{font-size:17px;margin:24px 0 4px}"
       "details{border-top:1px solid #333}details:last-of-type{border-bottom:1px solid #333}details[open]{"
@@ -470,7 +470,7 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
       "button.minor{background:#444}button.danger{background:#a22}.known{display:flex;justify-content:space-between;align-items:center;gap:12px;"
       "padding:6px 0;border-bottom:1px solid #333;overflow-wrap:anywhere}.known button{margin:0}"
       ".note{padding:12px;border-radius:8px;background:#143}.note.problem{background:#622}.muted{color:#aaa}"
-      "</style></head><body><h1>dexcom-friend setup</h1>";
+      "</style></head><body><h1>cgm-friend setup</h1>";
   if (!flow.message().empty()) {
     page += std::string("<p role=status class='note") + (flow.isProblem() ? " problem" : "") + "'>" +
             escapeHtml(flow.message()) + "</p>";
@@ -588,7 +588,7 @@ std::string renderPage(const Flow &flow, const std::vector<WifiConnection::Visib
   if (changed.empty() && !flow.hasAddedNetworks()) {
     page += "<p class=muted>Nothing changed on the device.</p>";
   } else {
-    page += "<p>Goes back to dexcom-friend.cfg for:</p><ul>";
+    page += "<p>Goes back to cgm-friend.cfg for:</p><ul>";
     for (Settings::Group group : changed) {
       page += "<li>" + escapeHtml(ConfigMenu::name(group)) + "</li>";
     }
@@ -780,7 +780,7 @@ void WebSetup::start(const std::vector<websetup::Known> &known, const websetup::
   flow_.begin(millis(), known, device);
   request_ = Request();
   // Without letters and digits that look alike.
-  name_ = "dexcom-friend-" + randomText(4, "0123456789");
+  name_ = "cgm-friend-" + randomText(4, "0123456789");
   password_ = randomText(10, "abcdefghjkmnpqrstuvwxyz23456789");
   token_ = randomText(20, "abcdefghjkmnpqrstuvwxyz23456789");
   opened_ = false;

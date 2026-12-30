@@ -87,7 +87,7 @@ bool runExpanderStartup() {
 void showInstructions(const char *reason) {
   screen.showStatus(reason, StatusTone::Warning,
                     {
-                        {"Create dexcom-friend.cfg in the root of a FAT microSD card, one key=value per line:"},
+                        {"Create cgm-friend.cfg in the root of a FAT microSD card, one key=value per line:"},
                         {"dexcom_username, dexcom_password", StatusTone::Accent},
                         {"Optional: wifi_ssid, wifi_password (or add Wi-Fi with a phone later), dexcom_region "
                          "(us/ous/jp), unit (mgdl/mmol), urgent_low, low, high, very_high, brightness "
@@ -107,7 +107,7 @@ void showProblems(const SettingsResult &result) {
     lines.push_back(
         {"... and " + std::to_string(result.problems.size() - MAX_PROBLEMS_SHOWN) + " more", StatusTone::Muted});
   }
-  lines.push_back({"Edit dexcom-friend.cfg and restart.", StatusTone::Accent});
+  lines.push_back({"Edit cgm-friend.cfg and restart.", StatusTone::Accent});
   lines.push_back({NOTICE, StatusTone::Notice});
   screen.showStatus("Settings file problems", StatusTone::Error, lines);
 }
@@ -159,7 +159,7 @@ GlucoseScreenState screenState() {
   state.attemptFailed = dexcom.error.kind != DexcomError::Kind::None;
 
   if (dexcom.loginStopped) {
-    state.problem = "Dexcom " + dexcom.error.reason + ". Fix dexcom-friend.cfg and restart.";
+    state.problem = "Dexcom " + dexcom.error.reason + ". Fix cgm-friend.cfg and restart.";
     state.problemIsFatal = true;
   } else if (!wifi.isConnected()) {
     state.problem = wifiStatusText();
@@ -497,7 +497,7 @@ void checkDexcomResponsive() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.printf("dexcom-friend starting, last reset: %s\n", resetReasonText(esp_reset_reason()));
+  Serial.printf("cgm-friend starting, last reset: %s\n", resetReasonText(esp_reset_reason()));
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   const bool expanderOk = runExpanderStartup();
@@ -507,7 +507,7 @@ void setup() {
   }
 
   screen.begin();
-  screen.showStatus("dexcom-friend", StatusTone::Normal, {{"Reading settings...", StatusTone::Muted}});
+  screen.showStatus("cgm-friend", StatusTone::Normal, {{"Reading settings...", StatusTone::Muted}});
 
   // Waveshare's SD example waits 3 s after setting expander pin 7 HIGH before mounting the card.
   while (millis() - sdPowerOnMs < SD_POWER_WAIT_MS) {

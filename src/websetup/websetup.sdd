@@ -17,7 +17,7 @@ References:
 Must:
   Starting setup first lists the visible networks, then opens the access point. While it is open, @WifiConnection makes
     no attempts of its own.
-  The access point uses WPA2. Its name, `dexcom-friend-` with four digits, and its password of 10 characters are random
+  The access point uses WPA2. Its name, `cgm-friend-` with four digits, and its password of 10 characters are random
     and new each time. The password leaves out characters that are easily confused, such as `0` and `o`.
   The name and password are available as text and as the content of a QR code that phones use to join a network.
   Phones that check for a login page after joining are led to the setup page. It is also at `http://10.77.7.1`.

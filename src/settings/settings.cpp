@@ -860,11 +860,12 @@ namespace {
 constexpr int PIN_SD_CLK = 2;
 constexpr int PIN_SD_CMD = 1;
 constexpr int PIN_SD_D0 = 3;
-constexpr char SETTINGS_PATH[] = "/dexcom-friend.cfg";
+constexpr char SETTINGS_PATH[] = "/cgm-friend.cfg";
 // A real settings file is a few hundred bytes. A larger file is not read into memory.
 constexpr size_t SETTINGS_MAX_BYTES = 8 * 1024;
 
 // Holds only the stored groups, so clearing them clears it.
+// It has the project's former name, so that settings stored by earlier firmware stay in effect.
 constexpr char NVS_NAMESPACE[] = "dexcom-friend";
 // The added networks are not a group of the menu and have their own.
 constexpr char NVS_WIFI_NAMESPACE[] = "dexcom-wifi";

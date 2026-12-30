@@ -272,3 +272,16 @@ device or any consequence caused by it.
 **Alternatives:** None recorded
 
 **Reason:** Not given
+
+## DEC-0019: Name the project cgm-friend
+
+- **Date:** 2026-12-29 08:45
+- **Decided by:** spake
+- **Written in:** [cgm-friend.sdd](../cgm-friend.sdd), Spec: "cgm-friend"
+
+**Decision:** The project is named cgm-friend instead of dexcom-friend. Old references, such as those in this log, can stay. The
+description can still name Dexcom, so that it is understandable that the device works with a Dexcom.
+
+**Alternatives:** None recorded
+
+**Reason:** Not given

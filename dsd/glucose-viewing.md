@@ -92,7 +92,7 @@ The wearer is also the owner. Viewers are the wearer and other people near the d
 
 ## Solutions
 
-- `glucose-viewing/dexcom-friend`: a desk or bedside display that shows readings from Dexcom Share.
+- `glucose-viewing/cgm-friend`: a desk or bedside display that shows readings from Dexcom Share.
 
 ## External Systems
 
