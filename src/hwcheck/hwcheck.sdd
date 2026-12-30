@@ -4,7 +4,7 @@ Purpose:
   A bench sketch, built as its own PlatformIO environment `hwcheck`, that confirms the board facts the firmware
     relies on: the IO expander, the microSD card, CST820 touch, display brightness, the QMI8658 motion sensor and the
     ES8311 audio codec and speaker.
-  It is a diagnostic for the owner, separate from the dexcom-friend firmware.
+  It is a diagnostic for the owner, separate from the cgm-friend firmware.
 
 Owns:
   ./hwcheck.cpp
@@ -13,7 +13,7 @@ Must:
   It builds and uploads with `pio run -e hwcheck -t upload`, and the default environment does not include it.
   It uses the pins, display setup and IO expander startup sequence from /.specdd/bootstrap.project.md.
   Each check result is shown on the screen and printed to serial as pass or fail, with the reason for a failure.
-  The microSD check reports the card type and size, and whether `/dexcom-friend.cfg` exists and its size.
+  The microSD check reports the card type and size, and whether `/cgm-friend.cfg` exists and its size.
   Each tap shows its coordinates, steps the brightness through the cycle high (255), medium (128), low (32), off, and
     when the audio check passed steps the ES8311 DAC volume through test levels and plays a chime, showing the volume
     register and dB on screen and serial.
@@ -42,7 +42,7 @@ Done when:
   The owner has run it on the board and every check passes.
 
 Scenario: card with settings file
-  Given a FAT-formatted card with `/dexcom-friend.cfg` is inserted
+  Given a FAT-formatted card with `/cgm-friend.cfg` is inserted
   When the sketch starts
   Then the screen shows the card type and size
   And it says the settings file exists, with its size in bytes

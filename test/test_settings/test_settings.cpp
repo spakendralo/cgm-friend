@@ -37,7 +37,7 @@ void tearDown() {}
 
 void test_spec_example_file() {
   const SettingsResult r = Settings::parse(
-      "# dexcom-friend settings\n"
+      "# cgm-friend settings\n"
       "wifi_ssid=HomeNet\n"
       "wifi_password=secret12\n"
       "dexcom_username=jane_doe\n"

@@ -1,4 +1,4 @@
-# Solution Design: dexcom-friend
+# Solution Design: cgm-friend
 
 ## Objective
 
@@ -242,7 +242,7 @@ below describes the target state.
   microSD card (`DEC-6`), the menu on the device (`FR-18`) and the phone page (`FR-23`). The only exceptions are the
   Dexcom username, password and region, which are only in the settings file (`DEC-20`).
     - **Source:** ISSUE-29; owner decisions, 2026-12-27 (the credentials and the region stay on the card)
-    - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd,
+    - **Realized by:** SpecDD /cgm-friend.sdd, SpecDD /src/settings/settings.sdd, SpecDD /src/menu/menu.sdd,
       SpecDD /src/websetup/websetup.sdd
     - **Verified by:** `AC-28`, `AC-29`
 
@@ -259,14 +259,14 @@ below describes the target state.
 
 - **NFR-1 - MUST:** The device runs unattended indefinitely and restarts itself through a watchdog after a hang.
     - **Source:** owner confirmation, 2026-12-25 (the device is always on; endurance proven by a 7-day test)
-    - **Realized by:** SpecDD /dexcom-friend.sdd
+    - **Realized by:** SpecDD /cgm-friend.sdd
     - **Verified by:** `AC-8`
 - **NFR-2 - MUST:** Passwords never appear in source code, version control, serial output, on the screen or on the setup
   page. There are two exceptions on the screen: the random password of the temporary access point while setup is open
   (`DEC-21`), and the last typed character of a Wi-Fi password while it is typed in the menu (`DEC-23`).
     - **Source:** owner confirmation, 2026-12-25 (the publisher account gives access to health data); owner decision,
       2026-12-27 (access point password on the screen; last typed character)
-    - **Realized by:** SpecDD /dexcom-friend.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/settings/settings.sdd,
+    - **Realized by:** SpecDD /cgm-friend.sdd, SpecDD /src/dexcom/dexcom.sdd, SpecDD /src/settings/settings.sdd,
       SpecDD /src/websetup/websetup.sdd, SpecDD /src/menu/menu.sdd
     - **Verified by:** `AC-9`
 
@@ -315,7 +315,7 @@ over NTP (`DEC-7`).
     - **Source:** user instruction, 2026-12-18 (Dexcom Share); owner confirmation, 2026-12-25 (direct access, without a server)
 - **DEC-3 - Write a new client instead of adopting an existing project**
     - **Context:** The owner expects existing Dexcom libraries to have parts that do not work well.
-    - **Decision:** dexcom-friend gets its own Dexcom Share client. Existing projects serve as references.
+    - **Decision:** cgm-friend gets its own Dexcom Share client. Existing projects serve as references.
     - **Consequences:** More work, but failures and recovery can be designed for this device.
     - **Weaknesses to avoid** (owner, 2026-12-25):
         - an old value that looks current (`FR-4`);
@@ -332,7 +332,7 @@ over NTP (`DEC-7`).
     - **Consequences:** The build depends on a community project. `platformio.ini` pins pioarduino to release
       `55.03.313` (Arduino core 3.3.13), so the platform only changes when the owner updates it. Core 4.0 is not used
       yet (owner, 2026-12-25).
-    - **Source:** SpecDD /dexcom-friend.sdd; current configuration in `platformio.ini`
+    - **Source:** SpecDD /cgm-friend.sdd; current configuration in `platformio.ini`
 - **DEC-5 - Draw with GFX Library for Arduino**
     - **Decision:** The display is driven by this library, pinned to version 1.7.0.
     - **Consequences:** It supports the CO5300, and the owner confirmed that the hello world built with it works on the
@@ -345,7 +345,7 @@ over NTP (`DEC-7`).
       device. A split keeps passwords inside and everything else on the card.
     - **Consequences:** Settings are easy to edit on a computer. The device needs a card to run. Anyone who removes the
       card can read the Wi-Fi and Dexcom passwords, which are stored unencrypted.
-    - **Format:** a read-only `key=value` text file, `/dexcom-friend.cfg`, edited on a computer. Details are in SpecDD /src/settings/settings.sdd.
+    - **Format:** a read-only `key=value` text file, `/cgm-friend.cfg`, edited on a computer. Details are in SpecDD /src/settings/settings.sdd.
     - **Source:** owner decision, 2026-12-25; ISSUE-20, ISSUE-22 and ISSUE-23 (settings changed on the device)
 - **DEC-7 - Get the time over NTP from `pool.ntp.org`**
     - **Context:** A reading's age is the current time minus the reading's timestamp. The ESP32 has no battery-backed
@@ -588,7 +588,7 @@ over NTP (`DEC-7`).
 
 ## SpecDD Realization
 
-- `SpecDD /dexcom-friend.sdd`: project-wide rules, build configuration and credential handling.
+- `SpecDD /cgm-friend.sdd`: project-wide rules, build configuration and credential handling.
 - `SpecDD /src/src.sdd`: startup order and boundaries between the parts.
 - `SpecDD /src/glucose/glucose.sdd`: reading, trend, unit and age.
 - `SpecDD /src/dexcom/dexcom.sdd`: Dexcom Share login, fetching, recovery and errors.

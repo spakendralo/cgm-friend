@@ -1,6 +1,6 @@
 # Similar projects and Dexcom Share background
 
-Background research only. The requirements live in the `.sdd` specs (see `/dexcom-friend.sdd`).
+Background research only. The requirements live in the `.sdd` specs (see `/cgm-friend.sdd`).
 
 ## Similar projects and what they were made for
 These are for comparison: what each was built for, and where it falls short of what we want. None of them has been checked in depth yet. That's the next step.

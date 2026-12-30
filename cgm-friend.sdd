@@ -1,4 +1,4 @@
-Spec: dexcom-friend
+Spec: cgm-friend
 
 Platform: C++/Arduino/ESP32-S3/PlatformIO
 
@@ -24,7 +24,7 @@ Owns:
 
 References:
   ./dsd/glucose-viewing.md
-  ./dsd/glucose-viewing/dexcom-friend.md
+  ./dsd/glucose-viewing/cgm-friend.md
 
 Must:
   Every external library is listed in `lib_deps` in ./platformio.ini with a pinned version.

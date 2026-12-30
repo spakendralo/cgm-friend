@@ -60,7 +60,7 @@ constexpr VolumeStep VOLUME_STEPS[] = {
 };
 constexpr size_t VOLUME_STEP_COUNT = sizeof(VOLUME_STEPS) / sizeof(VOLUME_STEPS[0]);
 
-constexpr char SETTINGS_PATH[] = "/dexcom-friend.cfg";
+constexpr char SETTINGS_PATH[] = "/cgm-friend.cfg";
 constexpr uint8_t BRIGHTNESS_LEVELS[] = {255, 128, 32, 0};
 constexpr size_t BRIGHTNESS_COUNT = sizeof(BRIGHTNESS_LEVELS);
 
@@ -475,7 +475,7 @@ void showTap(uint16_t x, uint16_t y) {
 void setup() {
   Serial.begin(115200);
   delay(1500);  // Give the USB CDC monitor time to attach.
-  Serial.println("\n== dexcom-friend hardware check ==");
+  Serial.println("\n== cgm-friend hardware check ==");
   enableLoopWDT();
 
   const bool i2cOk = Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);

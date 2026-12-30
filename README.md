@@ -1,11 +1,11 @@
-# dexcom-friend
+# cgm-friend
 
 A research project: firmware for a small desk or bedside screen that shows Dexcom glucose readings.
 
 > [!WARNING]
 > **This is not a medical device. Do not use it for medical treatment.**
 >
-> - dexcom-friend is a personal research project. It has not been tested, certified or approved for any medical purpose.
+> - cgm-friend is a personal research project. It has not been tested, certified or approved for any medical purpose.
 > - Do not use it to diagnose, to monitor a patient, to dose insulin, or to make any other treatment decision. Always use
 >   your official Dexcom app or receiver, or a blood glucose meter, and follow the advice of your doctor.
 > - Do not rely on it to warn you. Readings can be wrong, late or missing, and its reminders can fail without notice.
@@ -29,7 +29,7 @@ Dexcom Share is reached through an unofficial interface, which can change or sto
 
 You need the board, a microSD card, [PlatformIO](https://platformio.org) and a Dexcom account with Share turned on.
 
-1. Create a file named `dexcom-friend.cfg` in the root of the microSD card:
+1. Create a file named `cgm-friend.cfg` in the root of the microSD card:
 
    ```ini
    wifi_ssid=HomeNet
@@ -79,5 +79,5 @@ details.
 
 Third-party libraries and the SpecDD files in `.agents` and `.specdd` remain under their own licenses.
 
-dexcom-friend is not affiliated with, endorsed by or supported by Dexcom or Waveshare. Dexcom is a trademark of
+cgm-friend is not affiliated with, endorsed by or supported by Dexcom or Waveshare. Dexcom is a trademark of
 Dexcom, Inc.

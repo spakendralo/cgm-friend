@@ -69,7 +69,7 @@ void setUp() {}
 void tearDown() {}
 
 void test_qr_text() {
-  TEST_ASSERT_EQUAL_STRING("WIFI:T:WPA;S:dexcom-friend-1234;P:abc234;;", qrText("dexcom-friend-1234", "abc234").c_str());
+  TEST_ASSERT_EQUAL_STRING("WIFI:T:WPA;S:cgm-friend-1234;P:abc234;;", qrText("cgm-friend-1234", "abc234").c_str());
   TEST_ASSERT_EQUAL_STRING("WIFI:T:WPA;S:a\\;b\\:c;P:\\\\\\\";;", qrText("a;b:c", "\\\"").c_str());
 }
 

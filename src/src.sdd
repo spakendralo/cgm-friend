@@ -1,7 +1,7 @@
 Spec: Firmware Source
 
 Purpose:
-  Firmware for dexcom-friend: start the hardware, connect, fetch glucose readings and show them.
+  Firmware for cgm-friend: start the hardware, connect, fetch glucose readings and show them.
 
 Structure:
   ./main.cpp: Startup and the main loop that wires the modules together

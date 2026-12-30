@@ -11,7 +11,7 @@
 struct SettingsProblem;
 struct SettingsResult;
 
-// Device settings from `/dexcom-friend.cfg` on the microSD card.
+// Device settings from `/cgm-friend.cfg` on the microSD card.
 struct Settings {
   enum class Region { US, OUS, JP };
   enum class Brightness { High, Medium, Low };
